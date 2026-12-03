@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from nova import __version__
 from nova.core import Blocked, execute, git
 from nova.native import install
 from nova.evolution import (actual_trial, candidates, digest, experiment, gate,
@@ -125,7 +126,7 @@ class EvolutionTests(unittest.TestCase):
                      "context_bytes":config["context_bytes"],"max_repairs":config["repairs"],
                      "timeout":config["timeout"],"phase":"verified" if passed else "blocked",
                      "routing":{"requested_primary":config["primary"],"requested_mode":config["mode"]},
-                     "verified_tree":"fixture-tree", "harness_version":"1.1.0", "workspace":str(folder/"workspace")}
+                     "verified_tree":"fixture-tree", "harness_version":__version__, "workspace":str(folder/"workspace")}
             if passed:
                 for name in ("security","evidence","review","verification"):
                     (folder/(name+".json")).write_text(json.dumps({"tree":"fixture-tree","status":"PASS","strict_mapping":True}))
@@ -155,6 +156,22 @@ class EvolutionTests(unittest.TestCase):
         self.assertTrue(result["applied"])
         rollback(out,result["rollback_approval"])
         self.assertEqual(self.profile.read_bytes(),original)
+
+    def test_outdated_holdout_version_cannot_promote(self):
+        p = self.make_plan()
+        out = self.root/"exp"
+        r = experiment(p,p["approval"],out,self.fake_runner(p,[]))
+        original = self.profile.read_bytes()
+        path = out/"runs"/"00000000000b"/"state.json"
+        state = json.loads(path.read_text())
+        self.assertEqual(state["phase"], "verified")
+        state["harness_version"] = "0.0.0"
+        path.write_text(json.dumps(state))
+        with patch("nova.evolution.snapshot", return_value="fixture-tree"):
+            with self.assertRaisesRegex(Blocked, "holdout task requires current harness version"):
+                promote(out,r["approval"])
+        self.assertEqual(self.profile.read_bytes(),original)
+        self.assertFalse((out/"promotion.json").exists())
 
     def test_single_repeat_cannot_promote(self):
         p = self.make_plan("linucb",1)
