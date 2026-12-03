@@ -171,8 +171,11 @@ def main():
     p.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     try:
-        if os.environ.get("NOVA_INTERNAL") == "1" and args.action in (
-            "run", "resume", "submit", "init", "sync", "package", "feedback", "onboard", "task", "launcher"
+        if os.environ.get("NOVA_INTERNAL") == "1" and (
+            args.action in ("run", "resume", "submit", "init", "sync", "package", "feedback",
+                            "onboard", "task", "launcher")
+            or (args.action == "evolve" and args.evolution_action in ("run", "promote", "rollback"))
+            or (args.action == "collaborate" and args.collaboration_action == "run")
         ):
             raise Blocked("nested NOVA operation from a worker is prohibited")
         if args.action == "launcher":

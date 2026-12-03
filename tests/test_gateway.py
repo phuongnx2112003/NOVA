@@ -124,9 +124,21 @@ class LauncherTests(unittest.TestCase):
             self.assertTrue(result["applied"])
             path=home/".local/bin/nova"
             self.assertTrue(os.access(path,os.X_OK))
-            self.assertIn("-m nova ",path.read_text())
+            self.assertIn("-I -m nova ",path.read_text())
             self.assertEqual(launchers(True,home,sys.executable),result)
             path.write_text("user content")
             with self.assertRaises(Blocked):
                 launchers(True,home,sys.executable)
             self.assertEqual(path.read_text(),"user content")
+
+
+class InternalCLITests(unittest.TestCase):
+    def test_worker_cannot_start_evolution_or_collaboration(self):
+        import subprocess
+        for argv in (["evolve","run","--plan","missing.json","--approve","fake","--output","missing"],
+                     ["collaborate","run","--spec","missing.json","--approve","fake","--output","missing"]):
+            with self.subTest(argv=argv):
+                result = subprocess.run([sys.executable,"-m","nova",*argv],
+                    env={**os.environ,"NOVA_INTERNAL":"1"},capture_output=True,text=True)
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn("nested NOVA operation",result.stdout+result.stderr)

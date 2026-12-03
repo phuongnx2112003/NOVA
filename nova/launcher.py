@@ -19,11 +19,13 @@ def launchers(apply=False, home=None, interpreter=None):
     folder = Path(home or Path.home()) / ".local" / "bin"
     if folder.is_symlink() or folder.parent.is_symlink():
         raise Blocked("refusing symlinked launcher directory")
+    # Isolated Python prevents a same-named module in the current project
+    # or PYTHONPATH from shadowing the installed harness.
     q = shlex.quote
     desired = {}
     for name, module in (("nova", "nova"), ("nova-mcp", "nova.mcp_server")):
         desired[folder / name] = ("#!/bin/sh\nexport PATH=" + q(str(python.parent)) +
-            ':"$PATH"\nexec ' + q(str(python)) + " -m " + module + ' "$@"\n')
+            ':"$PATH"\nexec ' + q(str(python)) + " -I -m " + module + ' "$@"\n')
     conflicts = []
     for path, body in desired.items():
         if path.is_symlink() or (path.exists() and (
