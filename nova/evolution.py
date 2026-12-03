@@ -21,6 +21,7 @@ from .routing import classify, resolve
 from .verification import policy
 from .search import TreeSearch, LinearUCB
 from . import governance as gov
+from . import modules as harness
 
 KNOBS = ("context_bytes", "preferred", "mode")
 MAX_TASK_RUNS = 96
@@ -97,7 +98,7 @@ def load_suite(path):
     return cases
 
 
-def candidates(base, failures):
+def candidates(base, failures, module_search=False):
     """MESH-inspired composition from a closed registry of executable knobs."""
     budget = base["context_bytes"]
     budgets = [0] if budget == 0 else sorted({budget, max(1000, budget//2), min(48000, max(12000, budget*2))})
@@ -106,15 +107,23 @@ def candidates(base, failures):
     modes = sorted({base["mode"], "deep"})
     items = [{**base, "context_bytes": b, "preferred": p, "mode": m}
              for b,p,m in product(budgets, prefs, modes)]
+    # Preserve active module choices even for legacy knob-only experiments.
+    if "modules" in base:
+        items = [{**c,"modules":base["modules"]} for c in items]
+    if module_search:
+        if "modules" not in base:
+            raise ValueError("module search requires an explicit baseline composition")
+        # Closed combinatorial search: seven alternative compositions, fixed baseline knobs.
+        items = [{**base,"modules":m} for m in harness.variants(base["modules"])]
     items = [c for c in items if c != base]
     # Evidence-informed ordering is a hypothesis, not a diagnosed root cause.
     def priority(c):
         return (int(bool(failures.get("review_failed") or failures.get("check_failed")) and c["mode"] == "deep")
                 + int(bool(failures.get("timeout")) and c["context_bytes"] < budget))
-    return sorted(items, key=lambda c: (-priority(c), digest(c)))
+    return sorted(items, key=lambda c: (-(priority(c)+ (harness.priority(c["modules"],base["modules"],failures) if module_search else 0)), digest(c)))
 
 
-def governed_candidates(base, failures, cases, project_policy):
+def governed_candidates(base, failures, cases, project_policy, module_search=False):
     """Only search configurations permitted for every approved benchmark case."""
     def permitted(config):
         for case in cases:
@@ -128,7 +137,7 @@ def governed_candidates(base, failures, cases, project_policy):
                                   config["repairs"],config["timeout"],config["context_bytes"])
     permitted(base)
     result=[]
-    for candidate in candidates(base,failures):
+    for candidate in candidates(base,failures,module_search):
         try:
             permitted(candidate)
         except gov.Denied:
@@ -137,12 +146,14 @@ def governed_candidates(base, failures, cases, project_policy):
     return result
 
 
-def plan(repo, suite, algorithm="mcts", trials=3, repetitions=2, runs_dir=None):
+def plan(repo, suite, algorithm="mcts", trials=3, repetitions=2, runs_dir=None, module_search=False, objective="latency"):
     root = root_for(repo)
     _, raw = profile_bytes(root)
     p = profile(root)
     if algorithm not in ("mcts", "linucb", "grid"):
         raise ValueError("unknown search algorithm")
+    if objective not in ("latency","tokens"):
+        raise ValueError("unknown experiment objective")
     if type(trials) is not int or not 1 <= trials <= 8 or type(repetitions) is not int or not 1 <= repetitions <= 3:
         raise ValueError("trials 1..8, repetitions 1..3")
     validate_budget(p["context_bytes"])
@@ -150,14 +161,14 @@ def plan(repo, suite, algorithm="mcts", trials=3, repetitions=2, runs_dir=None):
         raise ValueError("invalid profile route")
     if type(p["repairs"]) is not int or not 0 <= p["repairs"] <= 5 or type(p["timeout"]) is not int or not 1 <= p["timeout"] <= 3600:
         raise ValueError("invalid profile resource limits")
-    base = {k:p[k] for k in (*KNOBS, "primary", "repairs", "timeout")}
+    base = {k:p[k] for k in (*KNOBS, "primary", "repairs", "timeout","modules")}
     cases = load_suite(suite)
     governance = gov.load(root)
     case_policies = {c["repo"]:gov.load(c["repo"])["sha256"] for c in cases}
     for c in cases:
         c["verification"] = gov.apply_verification(governance["policy"],gov.apply_verification(gov.load(c["repo"])["policy"],c["verification"]))
     observations = metrics(root, runs_dir or Path.home()/".nova"/"runs")
-    pool = governed_candidates(base, observations["failure_task_counts"],cases,governance["policy"])
+    pool = governed_candidates(base, observations["failure_task_counts"],cases,governance["policy"],module_search)
     if not pool:
         raise Blocked("no alternatives within the approved configuration space")
     trials = min(trials, len(pool))
@@ -169,6 +180,7 @@ def plan(repo, suite, algorithm="mcts", trials=3, repetitions=2, runs_dir=None):
     value = {"version": 1, "harness_version": __version__, "project": str(root),
              "governance_sha256":governance["sha256"],"case_policies":case_policies,
              "profile_sha256": bytes_digest(raw), "baseline": base, "candidates": pool,
+             "module_search":module_search,"module_registry_sha256":harness.registry_hash(), "objective":objective,
              "cases": cases, "algorithm": algorithm, "trials": trials, "repetitions": repetitions,
              "max_task_runs": count, "failure_task_counts": observations["failure_task_counts"],
              "provider_notice": "Candidates may use both Claude and Codex. Live runs require explicit approval and authorized code sharing."}
@@ -185,7 +197,8 @@ def actual_trial(case, config, runs_dir):
     folder = start(case["repo"], case["requirement"], case["criteria"], case["checks"],
                    config["primary"], config["mode"], config["repairs"], config["timeout"],
                    home=runs_dir, preferred=config["preferred"], context_bytes=config["context_bytes"],
-                   verification=case["verification"])
+                   expected_route=route["primary"]+":"+route["mode"],
+                   verification=case["verification"], modules=config.get("modules",{}))
     state = execute(folder)
     return {"verified": state["phase"] == "verified", "seconds": round(time.monotonic()-begin, 3),
             "task_id": state["id"], "phase": state["phase"],
@@ -206,13 +219,38 @@ def summary(rows):
     return result
 
 
-def reward(rows):
+def token_total(rows):
+    """Return full recorded token coverage only, not an estimated total."""
+    if not rows:
+        return None
+    tokens=0
+    for row in rows:
+        u=row.get("usage_summary")
+        if not isinstance(u,dict):
+            return None
+        n=u.get("calls")
+        metric=u.get("total_tokens")
+        if (type(n) is not int or n<=0 or u.get("completed")!=n
+                or any(u.get(k)!=0 for k in ("failed","interrupted","running"))
+                or not isinstance(metric,dict) or metric.get("known_calls")!=n
+                or type(metric.get("observed")) is not int or metric["observed"]<0):
+            return None
+        tokens+=metric["observed"]
+    return tokens
+
+
+def reward(rows, objective="latency"):
     s = summary(rows)
     # Quality dominates; time term cannot outweigh a single failure for <=36 rows.
+    if objective=="tokens":
+        value=token_total(rows)
+        if value is None:
+            raise Blocked("token objective requires complete recorded usage")
+        return s["verified"]/s["total"] - 0.001*min(1.0,value/max(1,s["total"])/1000000)
     return s["verified"]/s["total"] - 0.001*min(1.0, s["seconds"]/max(1,s["total"])/600)
 
 
-def gate(baseline, candidate, repetitions):
+def gate(baseline, candidate, repetitions, objective="latency"):
     a, b = summary(baseline), summary(candidate)
     pairs = {(r["case"],r["repeat"]):r for r in baseline}
     other = {(r["case"],r["repeat"]):r for r in candidate}
@@ -222,9 +260,17 @@ def gate(baseline, candidate, repetitions):
     improvement = b["verified"] > a["verified"]
     speed = (a["verified"] == b["verified"] == a["total"] == b["total"]
              and a["seconds"] > 0 and b["seconds"] <= a["seconds"]*0.90)
-    passed = repetitions >= 2 and not regression and (improvement or speed) and b["verified"] == b["total"]
+    ta,tb=token_total(baseline),token_total(candidate)
+    token_saving=(ta is not None and tb is not None and ta>0 and tb*10<=ta*9
+                  and a["verified"]==b["verified"]==a["total"]==b["total"]
+                  and a["seconds"]>0 and b["seconds"]<=a["seconds"]*1.10)
+    efficiency=(speed if objective=="latency" else token_saving)
+    complete=objective=="latency" or (ta is not None and tb is not None)
+    passed = repetitions >= 2 and not regression and complete and (improvement or efficiency) and b["verified"] == b["total"]
     return {"eligible": passed, "baseline": a, "candidate": b, "regression": regression,
             "quality_improved": improvement, "elapsed_improved_10pct": speed,
+            "objective":objective,"token_improved_10pct_with_latency_guard":token_saving,
+            "complete_observed_tokens":{"baseline":ta,"candidate":tb},
             "note": "Small-sample screening, not statistical proof. All candidate holdout tasks must verify; no paired regression."}
 
 
@@ -239,9 +285,11 @@ def validate_plan(p):
         raise Blocked("project profile changed since plan")
     base = p["baseline"]
     live = profile(Path(p["project"]))
-    if base != {k: live[k] for k in (*KNOBS, "primary", "repairs", "timeout")}:
+    if base != {k: live[k] for k in (*KNOBS, "primary", "repairs", "timeout","modules")}:
         raise Blocked("baseline mismatch")
-    if p["candidates"] != governed_candidates(base,p["failure_task_counts"],p["cases"],gov.load(p["project"])["policy"]):
+    if type(p.get("module_search")) is not bool or p.get("module_registry_sha256")!=harness.registry_hash():
+        raise Blocked("module registry or search mode changed")
+    if p["candidates"] != governed_candidates(base,p["failure_task_counts"],p["cases"],gov.load(p["project"])["policy"],p["module_search"]):
         raise Blocked("candidate registry mismatch")
     if not 1 <= p["trials"] <= min(8,len(p["candidates"])) or not 1 <= p["repetitions"] <= 3:
         raise Blocked("invalid experiment budget")
@@ -249,8 +297,8 @@ def validate_plan(p):
                               +2*sum(c["split"]=="holdout" for c in p["cases"]))
     if count != p["max_task_runs"] or count > MAX_TASK_RUNS:
         raise Blocked("invalid task run budget")
-    if p["algorithm"] not in ("mcts", "linucb", "grid"):
-        raise Blocked("invalid search algorithm")
+    if p["algorithm"] not in ("mcts", "linucb", "grid") or p.get("objective") not in ("latency","tokens"):
+        raise Blocked("invalid search algorithm or objective")
     if not 4 <= len(p["cases"]) <= 12 or any(sum(c["split"] == split for c in p["cases"]) < 2 for split in ("dev", "holdout")):
         raise Blocked("invalid benchmark splits")
     for c in p["cases"]:
@@ -299,6 +347,8 @@ def experiment(document, approval, output, runner=actual_trial):
                 result.append(row)
                 rows.append(row)
                 save(output/"trials.json", rows)
+        if p["objective"]=="tokens" and token_total(result) is None:
+            raise Blocked("token objective requires complete recorded usage; inspect retained trials")
         return result
     base_dev = evaluate(p["baseline"], "baseline", "dev")
     pool = p["candidates"]
@@ -309,18 +359,21 @@ def experiment(document, approval, output, runner=actual_trial):
     for step in range(p["trials"]):
         i = search.choose() if search else step
         result = evaluate(pool[i], str(i), "dev")
-        score = reward(result)
+        score = reward(result,p["objective"])
         if search:
             search.observe(i, score)
-        scores.append({"index": i, "reward": score, **summary(result)})
-    winner = max(scores, key=lambda s: (s["verified"], -s["seconds"], -s["index"]))
+        scores.append({"index": i, "reward": score, "observed_tokens":token_total(result), **summary(result)})
+    winner = max(scores, key=lambda s: (s["verified"],
+        -s["observed_tokens"] if p["objective"]=="tokens" else -s["seconds"], -s["seconds"], -s["index"]))
     # Freeze winner before any holdout run. No candidate search sees holdout rewards.
-    save(output/"selection.json", {"winner": winner["index"], "baseline_dev": summary(base_dev), "scores": scores})
+    selection={"winner":winner["index"],"baseline_dev":summary(base_dev),"scores":scores,"objective":p["objective"]}
+    save(output/"selection.json",selection)
     base_holdout = evaluate(p["baseline"], "baseline", "holdout")
     win_holdout = evaluate(pool[winner["index"]], str(winner["index"]), "holdout")
     result = {"version": 1, "plan_sha256": approval, "winner": winner["index"],
               "candidate": pool[winner["index"]], "dev_scores": scores, "baseline_dev": summary(base_dev),
-              "gate": gate(base_holdout, win_holdout, p["repetitions"]),
+              "gate": gate(base_holdout, win_holdout, p["repetitions"],p["objective"]),
+              "selection_sha256":digest(selection),
               "trials_sha256": digest(rows), "runs": len(rows)}
     result["governance_audit_head"] = gov.audit(output,p["governance_sha256"],"experiment_complete","allow")
     save(output/"report.json", result)
@@ -340,6 +393,9 @@ def promote(output, approval):
     index = report["winner"]
     if type(index) is not int or not 0 <= index < len(p["candidates"]):
         raise Blocked("invalid winner")
+    selection=read_json(output/"selection.json")
+    if digest(selection)!=report.get("selection_sha256") or selection["winner"]!=index or selection["objective"]!=p["objective"]:
+        raise Blocked("frozen candidate selection changed")
     if len(rows) != p["max_task_runs"] or len(rows) != report["runs"]:
         raise Blocked("incomplete experiment")
     candidate = p["candidates"][index]
@@ -351,7 +407,7 @@ def promote(output, approval):
         or len(a) != len(expected) or len(b) != len(expected)):
         raise Blocked("incomplete holdout results")
     # Reject ineligible experiments before inspecting their worktrees.
-    if not gate(a,b,p["repetitions"])["eligible"] or report["candidate"] != candidate:
+    if not gate(a,b,p["repetitions"],p["objective"])["eligible"] or report["candidate"] != candidate:
         raise Blocked("holdout promotion gate did not pass")
     # Ensure each holdout result refers to a distinct controller-owned task record.
     # Local files are trusted, not a cryptographic attestation or hostile sandbox.
@@ -370,6 +426,8 @@ def promote(output, approval):
                 or Path(state["repository"]).resolve() != Path(case["repo"]).resolve()
                 or state["requirement"] != case["requirement"] or state["criteria"] != case["criteria"]
                 or state["checks"] != case["checks"] or state.get("verification") != case["verification"]
+                or state.get("modules") != config["modules"]
+                or state.get("module_registry_sha256") != p["module_registry_sha256"]
                 or state.get("context_bytes") != config["context_bytes"]
                 or state.get("max_repairs") != config["repairs"] or state.get("timeout") != config["timeout"]
                 or state.get("phase") not in ("verified", "blocked")
@@ -378,6 +436,11 @@ def promote(output, approval):
         routing = state.get("routing", {})
         if routing.get("requested_primary") != config["primary"] or routing.get("requested_mode") != config["mode"]:
             raise Blocked("holdout route does not match approved configuration")
+        if p["objective"]=="tokens":
+            from .telemetry import calls_from, summarize
+            calls=calls_from(state)
+            if len(calls)!=len(state.get("learning_calls",[])) or summarize(calls)!=row.get("usage_summary"):
+                raise Blocked("holdout usage evidence changed or incomplete")
         if row["verified"]:
             evidence = read_json(folder/"verification.json")
             if evidence.get("tree") != state.get("verified_tree") or evidence.get("status") != "PASS" or not evidence.get("strict_mapping"):
@@ -396,7 +459,7 @@ def promote(output, approval):
     gov.audit(output,p["governance_sha256"],"promotion_authorized","allow")
     path, raw = profile_bytes(p["project"])
     updated = json.loads(raw)
-    updated.update({k:candidate[k] for k in KNOBS})
+    updated.update({k:candidate[k] for k in (*KNOBS,"modules")})
     new = pretty(updated)
     receipt = {"version": 1, "project": p["project"], "before": base64.b64encode(raw).decode(),
                "before_sha256": bytes_digest(raw), "after_sha256": bytes_digest(new),

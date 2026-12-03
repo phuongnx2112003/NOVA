@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from nova import __version__
+from nova import modules as harness
 from nova.core import Blocked, execute, git
 from nova.native import install
 from nova.evolution import (actual_trial, candidates, digest, experiment, gate,
@@ -124,6 +125,7 @@ class EvolutionTests(unittest.TestCase):
                      "requirement":case["requirement"],"criteria":case["criteria"],
                      "checks":case["checks"],"verification":case["verification"],
                      "context_bytes":config["context_bytes"],"max_repairs":config["repairs"],
+                     "modules":config["modules"],"module_registry_sha256":harness.registry_hash(),
                      "timeout":config["timeout"],"phase":"verified" if passed else "blocked",
                      "routing":{"requested_primary":config["primary"],"requested_mode":config["mode"]},
                      "verified_tree":"fixture-tree", "harness_version":__version__, "workspace":str(folder/"workspace")}
@@ -209,3 +211,38 @@ class EvolutionTests(unittest.TestCase):
         folder = self.root/"trial-runs"/result["task_id"]
         self.assertTrue(json.loads((folder/"verification.json").read_text())["strict_mapping"])
         self.assertEqual((self.repo/"a.txt").read_text(),"old")
+
+
+    def test_module_search_promotes_only_composition_and_rolls_back(self):
+        p=plan(self.repo,self.suite,"grid",1,2,self.root/"history",True)
+        self.assertEqual(len(p["plan"]["candidates"]),7)
+        original=self.profile.read_bytes()
+        out=self.root/"module-exp"
+        r=experiment(p,p["approval"],out,self.fake_runner(p,[]))
+        self.assertTrue(r["report"]["gate"]["eligible"])
+        with patch("nova.evolution.snapshot",return_value="fixture-tree"):
+            result=promote(out,r["approval"])
+        before,after=json.loads(original),json.loads(self.profile.read_bytes())
+        self.assertNotEqual(before["modules"],after["modules"])
+        self.assertEqual({k:v for k,v in before.items() if k!="modules"},
+                         {k:v for k,v in after.items() if k!="modules"})
+        rollback(out,result["rollback_approval"])
+        self.assertEqual(self.profile.read_bytes(),original)
+
+    def test_frozen_selection_tamper_prevents_promotion(self):
+        p=self.make_plan()
+        out=self.root/"exp"
+        r=experiment(p,p["approval"],out,self.fake_runner(p,[]))
+        path=out/"selection.json"
+        s=json.loads(path.read_text())
+        s["winner"]=-1
+        path.write_text(json.dumps(s))
+        with self.assertRaisesRegex(Blocked,"frozen candidate selection"):
+            promote(out,r["approval"])
+
+    def test_tokens_objective_blocks_without_usage(self):
+        p=plan(self.repo,self.suite,"grid",1,2,self.root/"history",True,"tokens")
+        out=self.root/"exp"
+        with self.assertRaisesRegex(Blocked,"complete recorded usage"):
+            experiment(p,p["approval"],out,self.fake_runner(p,[]))
+        self.assertFalse((out/"report.json").exists())

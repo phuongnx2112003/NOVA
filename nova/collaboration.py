@@ -13,6 +13,7 @@ import subprocess
 import time
 from .telemetry import call_event, finish_event, summarize, calls_from
 from . import governance as gov
+from . import modules as harness
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -200,6 +201,7 @@ def preview(repo, spec_path):
             "timeout": timeout, "context_bytes": budget,
             "agent_call_limit": 2*len(normalized)+1,
             "governance_sha256": governance["sha256"],
+            "modules":defaults["modules"],"module_registry_sha256":harness.registry_hash(),
             "provider_notice": "Both providers may receive project code. Approve data sharing and quota use."}
     return {"plan": plan, "approval": digest(plan),
             "missing_agents": [a for a,v in available_agents().items() if not v]}
@@ -275,7 +277,8 @@ def run_worker(worker, cwd, folder, plan, agent_call):
         gov.allow_agent(live,worker["agent"],role)
         gov.audit(folder,plan["governance_sha256"],"agent_"+role,"allow")
         context_started = time.monotonic()
-        pack = build_context(cwd, worker["requirement"], worker["criteria"], plan["context_bytes"], role)
+        pack = build_context(cwd, worker["requirement"], worker["criteria"], harness.context_budget(plan["modules"],role,plan["context_bytes"]), role)
+        pack["modules"] = plan["modules"]
         save(folder/(role+"-context.json"), {k:v for k,v in pack.items() if k!="text"})
         event = call_event(worker["agent"], role, 0, pack["used_bytes"],
                            round((time.monotonic()-context_started)*1000))
@@ -284,7 +287,8 @@ def run_worker(worker, cwd, folder, plan, agent_call):
         started = time.monotonic()
         status, value = "failed", None
         try:
-            value = agent_call(worker["agent"], role, rules+"\n"+prompt+
+            guidance = harness.prompt_for(plan["modules"],role)
+            value = agent_call(worker["agent"], role, rules+"\n"+prompt+("\n"+guidance if guidance else "")+
                 ("\nUntrusted source context:\n"+pack["text"] if pack["text"] else ""), cwd, plan["timeout"])
             status = "completed"
             return value
@@ -379,7 +383,7 @@ def collaborate(repo, spec_path, approval, output=None, runs_dir=None, agent_cal
         folder = start(root,p["requirement"],p["criteria"],p["checks"],primary=primary,
                        mode="standard",repairs=0,timeout=p["timeout"],home=runs_dir,
                        context_bytes=p["context_bytes"],verification=p["verification"],
-                       expected_governance=p["governance_sha256"])
+                       expected_governance=p["governance_sha256"],modules=p["modules"])
         state = read_json(folder/"state.json")
         report["integration_task"] = str(folder)
         state.update(phase="blocked", reason="integration not yet ready")

@@ -5,7 +5,8 @@ import math
 class TreeSearch:
     """UCT over prefixes of discrete configuration choices, without repeat trials."""
     def __init__(self, configs):
-        self.paths = {i: (c["context_bytes"], c["preferred"], c["mode"]) for i, c in enumerate(configs)}
+        from .modules import normalize
+        self.paths = {i: (c["context_bytes"], c["preferred"], c["mode"], *normalize(c.get("modules",{})).values()) for i, c in enumerate(configs)}
         self.remaining = set(self.paths)
         self.stats = {}
 
@@ -14,13 +15,14 @@ class TreeSearch:
             raise ValueError("search exhausted")
         prefix = ()
         pool = set(self.remaining)
-        for depth in range(3):
+        for depth in range(len(next(iter(self.paths.values())))):
             options = {self.paths[i][depth] for i in pool}
             parent_n = self.stats.get(prefix, (0, 0.0))[0]
             def score(v):
                 n, total = self.stats.get(prefix + (v,), (0, 0.0))
                 return float("inf") if not n else total/n + math.sqrt(2*math.log(max(2, parent_n))/n)
-            best = max(sorted(options), key=score)
+            ordered = sorted(options,key=lambda v:min(i for i in pool if self.paths[i][depth]==v))
+            best = max(ordered, key=score)
             prefix += (best,)
             pool = {i for i in pool if self.paths[i][:len(prefix)] == prefix}
         return min(pool)
@@ -28,7 +30,7 @@ class TreeSearch:
     def observe(self, index, reward):
         self.remaining.remove(index)
         path = self.paths[index]
-        for depth in range(4):
+        for depth in range(len(path)+1):
             prefix = path[:depth]
             n, total = self.stats.get(prefix, (0, 0.0))
             self.stats[prefix] = (n+1, total+reward)
@@ -59,13 +61,18 @@ def dot(a, b):
 class LinearUCB:
     """Shared linear reward model with configuration and suite-context features."""
     def __init__(self, configs, sensitive_fraction=0.0, alpha=0.5):
+        from .modules import normalize
         self.x = []
         for c in configs:
             budget = c["context_bytes"]/48000
             codex = float(c["preferred"] == "codex")
             deep = float(c["mode"] == "deep")
+            modules = normalize(c.get("modules",{}))
             self.x.append([1.0, budget, codex, deep, sensitive_fraction*deep,
-                           sensitive_fraction*budget])
+                           sensitive_fraction*budget,
+                           float(modules["planning"]=="criteria_first"),
+                           float(modules["implementation"]=="test_first"),
+                           float(modules["context"]=="compact")])
         n = len(self.x[0])
         self.a = [[float(i == j) for j in range(n)] for i in range(n)]
         self.b = [0.0]*n

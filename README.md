@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v1.6
+# NOVA Personal Harness — v2.0
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -285,3 +285,7 @@ Use `nova observe --html PATH` for a local offline usage report; output is exclu
 ## v1.6 Advanced governance
 
 See [governance guide](docs/governance.md). Optional `.nova/governance.json` provides controller-enforced restrictions for providers, roles, workflows, protected paths, check argv and resource counts. Policy digests bind previews and active runs; local audit chains record decisions. Evolution can require distinct dev/holdout repositories. The native sandbox permissions remain unchanged; `require_os_isolation: true` fails closed because no verified OS isolation backend is implemented. Audit hashes are not signatures. Review the limits before adopting.
+
+## v2.0 Governed modular evolution
+
+See [modular evolution guide](docs/modular-evolution.md). The closed registry composes built-in planning, implementation and context modules in actual runtime calls. `nova evolve propose` ranks hypotheses from historical failures, `nova evolve registry` inspects options, and `nova evolve plan --modules` benchmarks alternative compositions. Opt-in `--objective tokens` requires complete recorded usage and preserves all quality gates. Promotion/rollback change only approved profile settings, never executable source or security rules. No arbitrary model-generated code or automatic skill rewriting; no OS sandbox or hidden holdout. Live effectiveness is not yet measured.

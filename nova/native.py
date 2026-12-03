@@ -14,11 +14,12 @@ from .routing import resolve
 from .context import DEFAULT_BUDGET, MEMORY_PATH, validate_budget
 from .verification import policy
 from . import governance as gov
+from . import modules as harness
 
 SKILLS = ("nova-plan", "nova-build", "nova-review", "nova-debug", "nova-handoff",
           "nova-learn", "nova-evolve", "nova-status", "nova-collaborate")
 DEFAULTS = {"primary": "auto", "mode": "auto", "preferred": "claude",
-            "checks": [], "repairs": 2, "timeout": 600, "context_bytes": DEFAULT_BUDGET, "verification": {}}
+            "checks": [], "repairs": 2, "timeout": 600, "context_bytes": DEFAULT_BUDGET, "verification": {}, "modules": dict(harness.DEFAULT_MODULES)}
 RULES = """# NOVA coding instructions
 Inspect the codebase before editing. Define acceptance criteria and trusted checks.
 Keep changes in scope. Never weaken tests or fabricate evidence.
@@ -84,7 +85,9 @@ def profile(root):
     data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
     if not isinstance(data, dict) or set(data) - set(DEFAULTS):
         raise Blocked("invalid project profile")
-    return {**DEFAULTS, **data}
+    result = {**DEFAULTS, **data}
+    result["modules"] = harness.normalize(result["modules"])
+    return result
 
 
 def install(repo, hooks=False):
@@ -164,6 +167,7 @@ def load_request(repo, path):
         if type(d[key]) is not int or not low <= d[key] <= high:
             raise Blocked(f"invalid {key}")
     try:
+        d["modules"] = harness.normalize(d["modules"])
         validate_budget(d["context_bytes"])
         d["verification"] = policy(d["verification"], len(criteria), len(d["checks"]))
     except ValueError as exc:
@@ -181,7 +185,7 @@ def submit(repo, path, preview=False, expected_route=None, expected_request=None
             d["verification"],d["repairs"],d["timeout"],d["context_bytes"])
     except ValueError as exc:
         raise Blocked(str(exc)) from None
-    approval = digest(json.dumps({"repository": str(root), "base": base, "request": d, "governance_sha256": governance["sha256"],
+    approval = digest(json.dumps({"repository": str(root), "base": base, "request": d, "governance_sha256": governance["sha256"], "module_registry_sha256": harness.registry_hash(),
         "primary": routing["primary"], "mode": routing["mode"]},
         sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode())
     if preview:
@@ -199,7 +203,7 @@ def submit(repo, path, preview=False, expected_route=None, expected_request=None
                    d["primary"], d["mode"], d["repairs"], d["timeout"],
                    preferred=d["preferred"], expected_route=expected_route,
                    context_bytes=d["context_bytes"], verification=d["verification"],
-                   expected_governance=governance["sha256"])
+                   expected_governance=governance["sha256"], modules=d["modules"])
     print(f"Task folder: {folder}", flush=True)
     if json.loads((folder / "state.json").read_text(encoding="utf-8"))["base"] != base:
         raise Blocked("repository HEAD changed since preview; inspect retained run")

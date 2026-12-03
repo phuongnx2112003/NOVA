@@ -201,3 +201,7 @@ The adapters preserve the existing string result interface; only sanitized usage
 ## v1.6 Governance plane
 
 Project policy → normalized digest → preview/contract binding → pre-call authorization and persisted attempt limits → protected-path verification → local chained audit → promotion gate. Delivery, collaboration and configuration evolution consult the controller policy. Policy changes invalidate pending approval and governed resume. Distinct holdout repositories are optional; they are not hidden or OS-isolated. There is no new OS sandbox, signed log, external authorization service, real-time token cap, or automated canary. See docs/governance.md.
+
+## v2.0 Modular evolution
+
+Historical task observations → failure-associated hypotheses → closed module registry → approved module composition experiment → development search (UCT/LinUCB/grid) → frozen candidate → holdout gate (quality, latency or complete observed token objective) → explicit human promotion → project profile → normal delivery/collaboration runtime. Registry and module configuration hashes bind runtime contracts and benchmark plans. Reviewer, checks, security policy and protected tests remain unchanged. No autonomous source mutation, untrusted plugin loading or automatic activation. See docs/modular-evolution.md.
