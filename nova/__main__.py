@@ -1,12 +1,16 @@
 import argparse
+import os
 import json
 import shutil
 from pathlib import Path
 from .core import Blocked, start, execute
+from . import __version__
+from .native import install, submit, package, record_hook, hook_config
 
 
 def main():
     parser = argparse.ArgumentParser(prog="nova")
+    parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="action", required=True)
     run = sub.add_parser("run")
     run.add_argument("requirement")
@@ -20,8 +24,46 @@ def main():
     for name in ("resume", "status"):
         sub.add_parser(name).add_argument("folder", type=Path)
     sub.add_parser("doctor")
+    for name in ("init", "sync"):
+        p = sub.add_parser(name)
+        p.add_argument("--repo", type=Path, default=Path.cwd())
+        p.add_argument("--hooks", action="store_true")
+    p = sub.add_parser("submit")
+    p.add_argument("--repo", type=Path, default=Path.cwd())
+    p.add_argument("--request", type=Path, required=True)
+    p.add_argument("--preview", action="store_true")
+    p = sub.add_parser("package")
+    p.add_argument("--agent", choices=["claude", "codex"], required=True)
+    p.add_argument("--output", type=Path, required=True)
+    for name in ("hook", "hook-config"):
+        sub.add_parser(name).add_argument("--agent", choices=["claude", "codex"], required=True)
     args = parser.parse_args()
     try:
+        if os.environ.get("NOVA_INTERNAL") == "1" and args.action in (
+            "run", "resume", "submit", "init", "sync", "package"
+        ):
+            raise Blocked("nested NOVA operation from a worker is prohibited")
+        if args.action == "hook":
+            try:
+                record_hook(args.agent)
+            except (OSError, ValueError):
+                pass  # Optional telemetry must not block interactive sessions.
+            return 0
+        if args.action == "hook-config":
+            print(json.dumps(hook_config(args.agent), indent=2))
+            return 0
+        if args.action in ("init", "sync"):
+            print(json.dumps(install(args.repo, args.hooks), indent=2))
+            return 0
+        if args.action == "package":
+            print(json.dumps(package(args.output, args.agent), indent=2))
+            return 0
+        if args.action == "submit":
+            state = submit(args.repo, args.request, args.preview)
+            print(json.dumps(state if args.preview else {
+                k: state.get(k) for k in ("id", "phase", "branch", "workspace", "reason", "round")
+            }, indent=2, ensure_ascii=False))
+            return 0 if args.preview or state["phase"] == "verified" else 1
         if args.action == "doctor":
             found = {name: shutil.which(name) for name in ("git", "claude", "codex")}
             print(json.dumps(found, indent=2))
@@ -38,7 +80,7 @@ def main():
             state = json.loads((args.folder / "state.json").read_text(encoding="utf-8"))
         print(json.dumps({k: state.get(k) for k in ("id", "phase", "branch", "workspace", "reason", "round")}, indent=2))
         return 0 if state["phase"] == "verified" else 1
-    except (Blocked, OSError, ValueError) as exc:
+    except (Blocked, OSError, ValueError, KeyError, TypeError) as exc:
         print(f"NOVA blocked: {exc}")
         return 1
 

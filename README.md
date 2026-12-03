@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v0.1
+# NOVA Personal Harness — v0.2
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -40,3 +40,36 @@ python -m unittest discover -s tests -v
 ```
 
 Tests use real temporary Git repositories, real check subprocesses and mock agents; no paid model calls. See `docs/architecture.md` for the implemented scope and future work.
+
+## Native integration (v0.2)
+
+Install/update NOVA, then from a trusted project repository:
+
+```sh
+nova init
+git status --short
+# Review and commit the generated integration files yourself before starting a run.
+```
+
+Restart both local coding CLIs. In Claude Code use `/nova-plan`, `/nova-build`, `/nova-review`, `/nova-debug`, `/nova-handoff`, `/nova-learn`, `/nova-evolve`, `/nova-status`. In Codex use the corresponding `$nova-build` etc. via the skill picker. The build skill drafts a request, previews it and invokes the existing pipeline after approval. Shell permission is required; otherwise run the suggested command yourself. Requests belong outside the checkout. Approve actual checks and sharing code with both providers. Do not launch NOVA inside its own worker. Existing instructions are preserved; if an existing CLAUDE.md does not import AGENTS.md, add the import manually if desired.
+
+Edit `.nova/profile.json` to set default primary, workflow and trusted check argv arrays. Defaults deliberately have no checks; NOVA rejects an empty check list. The profile is user-owned. Refresh managed skills using `nova sync`. The installer refuses to overwrite unmanaged files or local edits. Resolve conflicts manually and retain backups. Review generated files before committing; the installer is intended for one process at a time.
+
+JSON request example (save outside repository):
+
+```json
+{"requirement":"Add input validation","criteria":["Invalid input is rejected"],"primary":"codex","mode":"standard","checks":[["python","-m","unittest","discover","-v"]]}
+```
+
+```sh
+nova submit --request /tmp/nova-request.json --preview
+nova submit --request /tmp/nova-request.json
+```
+
+### Optional integrations
+
+- `nova init --hooks` installs minimal telemetry hooks for both clients if their settings files do not already exist. It refuses conflicting configurations; use `nova hook-config --agent claude` or `--agent codex` to print a snippet and merge manually. Hooks need nova on PATH and native trust/approval. They log only selected event metadata to ~/.nova/telemetry/hooks.jsonl, and are not enforcement gates.
+- `nova package --agent claude --output ./nova-claude-plugin` or `--agent codex --output ./nova-codex-plugin` creates a new skills-only plugin directory. For Claude, test with `claude --plugin-dir ./nova-claude-plugin` (namespaced commands). For Codex use the local plugin installation flow supported by your installed version. Avoid duplicate entries by using project skills or plugins, not both. The generator does not publish or install plugins.
+- Optional read-only MCP server: `python -m pip install -e '.[mcp]'`; register `nova-mcp` (stdio) with your native client, e.g. `claude mcp add nova -- nova-mcp` and `codex mcp add nova -- nova-mcp` where supported. The server exposes capability and request-schema tools only; it does not launch agents, read source or modify files. Check CLI help and approve registration.
+
+These integrations are local-first; they do not install inside a remote Codex cloud runtime automatically. Skill discovery, hook approval, plugin loading and MCP handshake require live smoke tests on your installed client versions. Learning and evolution skills produce proposals only; they do not automatically store memory or modify the harness.

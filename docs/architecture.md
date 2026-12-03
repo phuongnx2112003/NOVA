@@ -36,3 +36,25 @@ The controller owns transitions and executes checks outside the model. Each run 
 | Governance | Bounded retries, native permission modes, no merge | Enforced policies, protected contracts and approval workflow |
 
 No claim of autonomous learning or production-grade security in v0.1. Add features only when evaluation demonstrates benefit.
+
+## v0.2 Native integration
+
+```mermaid
+flowchart TD
+ A[Canonical packaged skills] --> I[nova init / sync]
+ I --> C[Claude project skills]
+ I --> D[Codex project skills]
+ C --> R[Approved JSON request]
+ D --> R
+ R --> P[nova submit preview]
+ P --> U[User approves checks and scope]
+ U --> E[Existing v0.1 controller]
+ E --> S[Worktree and evidence]
+ C --> H[Optional metadata hooks]
+ D --> H
+ M[Optional read-only MCP] --> C
+ M --> D
+ A --> G[Skills-only plugin packaging]
+```
+
+The native installer owns only its managed files, records content hashes and refuses collisions or local edits. Existing AGENTS.md and CLAUDE.md are preserved. Project defaults are user-owned. Skills are advisory; approval, native permissions and completion checks remain in the controller and client. NOVA_INTERNAL marks worker calls to prevent accidental recursion, not malicious subprocesses. Hooks are observational and optional. MCP exposes capability/schema tools, not privileged actions. Adaptive routing and automatic learning/evolution remain future work.
