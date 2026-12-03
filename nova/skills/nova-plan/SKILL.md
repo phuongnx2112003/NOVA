@@ -5,4 +5,4 @@ description: Draft a NOVA task contract without editing source.
 
 # nova-plan
 
-Inspect relevant code read-only. Clarify goals, risks and explicit acceptance criteria. Propose trusted check commands as JSON argv arrays and a mode. Return a JSON request for approval; do not run it.
+Inspect relevant code read-only. Clarify goals, risks and explicit acceptance criteria. Propose trusted check commands as JSON argv arrays and primary/mode auto unless the user requests otherwise. Use nova route to explain the recommended workflow; do not call a coding agent. Return a JSON request for approval; do not run it.

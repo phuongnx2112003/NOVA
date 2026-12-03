@@ -6,6 +6,7 @@ from pathlib import Path
 from .core import Blocked, start, execute
 from . import __version__
 from .native import install, submit, package, record_hook, hook_config
+from .routing import resolve
 
 
 def main():
@@ -17,13 +18,20 @@ def main():
     run.add_argument("--repo", type=Path, default=Path.cwd())
     run.add_argument("--accept", action="append", required=True)
     run.add_argument("--check", action="append", required=True, help='JSON argv, e.g. ["python","-m","unittest"]')
-    run.add_argument("--primary", choices=["claude", "codex"], default="claude")
-    run.add_argument("--mode", choices=["fast", "standard", "deep"], default="standard")
+    run.add_argument("--primary", choices=["auto", "claude", "codex"], default="auto")
+    run.add_argument("--prefer", choices=["claude", "codex"], default="claude")
+    run.add_argument("--mode", choices=["auto", "fast", "standard", "deep"], default="auto")
     run.add_argument("--repairs", type=int, default=2)
     run.add_argument("--timeout", type=int, default=600)
     for name in ("resume", "status"):
         sub.add_parser(name).add_argument("folder", type=Path)
     sub.add_parser("doctor")
+    route = sub.add_parser("route", help="Explain routing without launching an agent")
+    route.add_argument("requirement")
+    route.add_argument("--accept", action="append", default=[])
+    route.add_argument("--primary", choices=["auto", "claude", "codex"], default="auto")
+    route.add_argument("--mode", choices=["auto", "fast", "standard", "deep"], default="auto")
+    route.add_argument("--prefer", choices=["claude", "codex"], default="claude")
     for name in ("init", "sync"):
         p = sub.add_parser(name)
         p.add_argument("--repo", type=Path, default=Path.cwd())
@@ -32,6 +40,7 @@ def main():
     p.add_argument("--repo", type=Path, default=Path.cwd())
     p.add_argument("--request", type=Path, required=True)
     p.add_argument("--preview", action="store_true")
+    p.add_argument("--expect-route", help="Approved primary:mode from preview")
     p = sub.add_parser("package")
     p.add_argument("--agent", choices=["claude", "codex"], required=True)
     p.add_argument("--output", type=Path, required=True)
@@ -58,10 +67,14 @@ def main():
         if args.action == "package":
             print(json.dumps(package(args.output, args.agent), indent=2))
             return 0
+        if args.action == "route":
+            decision = resolve(args.requirement, args.accept, args.primary, args.mode, args.prefer)
+            print(json.dumps(decision, ensure_ascii=False, indent=2))
+            return 0 if not decision["blockers"] and not decision["missing_agents"] else 1
         if args.action == "submit":
-            state = submit(args.repo, args.request, args.preview)
+            state = submit(args.repo, args.request, args.preview, args.expect_route)
             print(json.dumps(state if args.preview else {
-                k: state.get(k) for k in ("id", "phase", "branch", "workspace", "reason", "round")
+                k: state.get(k) for k in ("id", "phase", "branch", "workspace", "reason", "round", "routing", "escalation")
             }, indent=2, ensure_ascii=False))
             return 0 if args.preview or state["phase"] == "verified" else 1
         if args.action == "doctor":
@@ -71,14 +84,14 @@ def main():
         if args.action == "run":
             folder = start(args.repo, args.requirement, args.accept,
                            [json.loads(s) for s in args.check], args.primary, args.mode,
-                           args.repairs, args.timeout)
+                           args.repairs, args.timeout, preferred=args.prefer)
             print(f"Task folder: {folder}", flush=True)
             state = execute(folder)
         elif args.action == "resume":
             state = execute(args.folder)
         else:
             state = json.loads((args.folder / "state.json").read_text(encoding="utf-8"))
-        print(json.dumps({k: state.get(k) for k in ("id", "phase", "branch", "workspace", "reason", "round")}, indent=2))
+        print(json.dumps({k: state.get(k) for k in ("id", "phase", "branch", "workspace", "reason", "round", "routing", "escalation")}, indent=2))
         return 0 if state["phase"] == "verified" else 1
     except (Blocked, OSError, ValueError, KeyError, TypeError) as exc:
         print(f"NOVA blocked: {exc}")

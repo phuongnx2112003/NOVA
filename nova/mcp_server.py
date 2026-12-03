@@ -1,6 +1,7 @@
 """Optional read-only MCP integration."""
 import shutil
 from . import __version__
+from .routing import resolve
 
 
 def main():
@@ -13,17 +14,23 @@ def main():
     @server.tool()
     def nova_capabilities() -> dict:
         """Report NOVA workflow modes and CLI availability, not authentication."""
-        return {"version": __version__, "modes": ["fast", "standard", "deep"],
+        return {"version": __version__, "modes": ["auto", "fast", "standard", "deep"],
                 "available": {x: bool(shutil.which(x)) for x in ("git", "claude", "codex")}}
 
     @server.tool()
     def nova_request_schema() -> dict:
         """Describe request format without executing any command."""
         return {"required": ["requirement", "criteria"],
-                "optional": ["primary", "mode", "checks", "repairs", "timeout"],
+                "optional": ["primary", "mode", "checks", "repairs", "timeout", "preferred"],
                 "checks": "nonempty trusted argv arrays or project profile",
                 "example": {"requirement": "Fix bug", "criteria": ["Regression passes"],
                             "checks": [["python", "-m", "unittest", "discover"]]}}
+
+    @server.tool()
+    def nova_route(requirement: str, criteria: list[str] | None = None,
+                   preferred: str = "claude") -> dict:
+        """Explain a proposed route without writing files or invoking models."""
+        return resolve(requirement, criteria or [], preferred=preferred)
 
     server.run(transport="stdio")
 

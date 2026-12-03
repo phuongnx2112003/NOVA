@@ -58,3 +58,21 @@ flowchart TD
 ```
 
 The native installer owns only its managed files, records content hashes and refuses collisions or local edits. Existing AGENTS.md and CLAUDE.md are preserved. Project defaults are user-owned. Skills are advisory; approval, native permissions and completion checks remain in the controller and client. NOVA_INTERNAL marks worker calls to prevent accidental recursion, not malicious subprocesses. Hooks are observational and optional. MCP exposes capability/schema tools, not privileged actions. Adaptive routing and automatic learning/evolution remain future work.
+
+## v0.3 Adaptive orchestration
+
+```mermaid
+flowchart TD
+ R[Requirement and criteria] --> A[Local intent and risk rules]
+ A --> W[Workflow router]
+ W --> P[Primary preference and executable availability]
+ P --> C[Compose actual runtime stages]
+ C --> V[Preview and user approval]
+ V --> E[Existing execution state machine]
+ E --> G[Late changed-path scope guard]
+ G -->|within policy| T[Checks and review]
+ G -->|risk increased| B[Blocked; suggest stronger workflow]
+ T --> S[Versioned decision and evidence in task state]
+```
+
+Routing is deterministic, bilingual for defined keywords, and versioned. It does not introduce model-based inference or performance estimates. Workflow composition describes existing runtime mechanisms and maps to executable FAST/STANDARD/DEEP paths, not an arbitrary DAG. Auto JSON submissions pin approved primary:mode; missing required CLIs block auto runs. Existing explicit profile selections remain unchanged unless sensitive-risk policy requires DEEP. Late escalation blocks instead of automatically starting more agent calls. Governance, stronger sandboxing, context retrieval and measured adaptive performance remain future work.

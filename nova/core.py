@@ -8,6 +8,7 @@ import tempfile
 import uuid
 from pathlib import Path
 from datetime import datetime, timezone
+from .routing import resolve, scope_guard
 
 
 class Blocked(RuntimeError):
@@ -98,12 +99,21 @@ def validate_checks(checks):
 
 
 def start(repo, requirement, criteria, checks, primary="claude", mode="standard",
-          repairs=2, timeout=600, home=None):
+          repairs=2, timeout=600, home=None, preferred="claude", expected_route=None):
     validate_checks(checks)
     if not requirement.strip() or not criteria or any(not c.strip() for c in criteria):
         raise Blocked("requirement and explicit acceptance criteria are required")
-    if primary not in ("claude", "codex") or mode not in ("fast", "standard", "deep"):
-        raise Blocked("invalid agent or workflow")
+    try:
+        routing = resolve(requirement, criteria, primary, mode, preferred)
+    except ValueError as exc:
+        raise Blocked(str(exc)) from None
+    if routing["blockers"]:
+        raise Blocked("; ".join(routing["blockers"]))
+    if (primary == "auto" or mode == "auto") and routing["missing_agents"]:
+        raise Blocked("required CLI missing: " + ", ".join(routing["missing_agents"]))
+    primary, mode = routing["primary"], routing["mode"]
+    if expected_route is not None and expected_route != f"{primary}:{mode}":
+        raise Blocked("route changed since preview; preview and approve again")
     if not 0 <= repairs <= 5 or not 1 <= timeout <= 3600:
         raise Blocked("repairs must be 0..5 and timeout 1..3600 seconds")
     root = Path(git(repo, "rev-parse", "--show-toplevel"))
@@ -119,7 +129,7 @@ def start(repo, requirement, criteria, checks, primary="claude", mode="standard"
     state = dict(id=task_id, repository=str(root), workspace=str(workspace), branch=branch,
                  base=base, requirement=requirement, criteria=criteria, checks=checks,
                  primary=primary, mode=mode, max_repairs=repairs, timeout=timeout,
-                 phase="planning", round=0, feedback="", events=[])
+                 phase="planning", round=0, feedback="", events=[], routing=routing)
     save(folder / "state.json", state)
     return folder
 
@@ -188,6 +198,13 @@ def execute(folder, agent_call=invoke):
                          "\nPrevious verification feedback:\n" + state["feedback"])
                     update("verifying")
                 tree = snapshot(state)
+                names = git(cwd, "diff", "--cached", "--name-only", "-z", "--no-renames",
+                            state["base"], "--").split("\0")
+                escalation = scope_guard([p for p in names if p], state["mode"])
+                if escalation:
+                    update("blocked", escalation=escalation, reason=escalation["reason"] +
+                           "; approve a new " + escalation["recommended_mode"].upper() + " run")
+                    return state
                 diff = git(cwd, "diff", "--cached", "--no-ext-diff", state["base"], "--")
                 if not diff:
                     raise Blocked("no changes produced; no delivery approved")
