@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from nova.core import Blocked, git
-from nova.native import SKILLS, install, load_request, package, record_hook, submit
+from nova.native import AUTO_SKILLS, SKILLS, install, load_request, package, record_hook, submit
 
 
 class NativeTests(unittest.TestCase):
@@ -27,7 +27,17 @@ class NativeTests(unittest.TestCase):
             a = (self.repo / ".agents/skills" / n / "SKILL.md").read_text()
             b = (self.repo / ".claude/skills" / n / "SKILL.md").read_text()
             self.assertEqual(a, b.replace("disable-model-invocation: true\n", ""))
+            self.assertEqual("disable-model-invocation: true" in b, n not in AUTO_SKILLS)
         self.assertEqual(install(self.repo), report)
+
+    def test_rules_default_to_native_workflow(self):
+        install(self.repo)
+        rules = (self.repo / "AGENTS.md").read_text()
+        self.assertIn("default workflow", rules)
+        self.assertIn("NOVA_INTERNAL=1", rules)
+        self.assertIn("explicit user confirmation", rules)
+        self.assertIn("no paid NOVA pipeline", rules)
+        self.assertEqual((self.repo / "CLAUDE.md").read_text(), "@AGENTS.md\n")
 
     def test_preserve_rules(self):
         (self.repo / "AGENTS.md").write_text("existing")

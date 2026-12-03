@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v2.0.1
+# NOVA Personal Harness — v2.0.2
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -293,3 +293,7 @@ See [modular evolution guide](docs/modular-evolution.md). The closed registry co
 ## v2.0.1 — Claude CLI compatibility fix
 
 A WSL live smoke test with Claude Code 2.1.334 revealed that the positional prompt after the variadic `--tools` option was interpreted as another tool name. The prompt is now placed immediately after `-p`, before the options, while the full task remains on stdin. Existing role permissions, JSON decoding and verification gates are unchanged. Regression tests cover all three role argument lists and stdin forwarding. Re-run the opt-in live smoke test locally to confirm real CLI compatibility; a successful unit test alone does not verify authentication or model behavior.
+
+## v2.0.2 — Native Agent Experience
+
+See [native experience](docs/native-experience.md) for ordinary prompt activation, conversational approval, user-local launchers and the optional project-bound MCP gateway. Existing managed projects need `nova sync` and a reviewed Git commit. Unmanaged instructions are preserved and must be integrated manually. Native instructions and client permissions are not an OS sandbox; live acceptance on both clients remains required.
