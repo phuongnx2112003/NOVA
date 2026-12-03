@@ -13,6 +13,7 @@ from .native import root_for, profile
 from .learning import experience, proposals, feedback, metrics, read_json
 from .evolution import plan, experiment, promote, rollback
 from .readiness import readiness
+from .dx import onboard, task, tasks, report, dashboard, PHASES
 
 
 def main():
@@ -34,6 +35,34 @@ def main():
     for name in ("resume", "status"):
         sub.add_parser(name).add_argument("folder", type=Path)
     sub.add_parser("doctor")
+    p = sub.add_parser("onboard", help="Preview project setup and optional explicit installation")
+    p.add_argument("--repo", type=Path, default=Path.cwd())
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--hooks", action="store_true")
+    p.add_argument("--check", action="append", help="Explicit trusted check as JSON argv")
+    p = sub.add_parser("task", help="Preview or execute an approved task using project defaults")
+    p.add_argument("requirement")
+    p.add_argument("--repo", type=Path, default=Path.cwd())
+    p.add_argument("--accept", action="append", required=True)
+    p.add_argument("--check", action="append", help="Override checks using JSON argv")
+    p.add_argument("--primary", choices=["auto", "claude", "codex"])
+    p.add_argument("--mode", choices=["auto", "fast", "standard", "deep"])
+    p.add_argument("--prefer", choices=["claude", "codex"])
+    p.add_argument("--approve", help="Exact approval_request from a previous preview")
+    for name in ("tasks", "report", "dashboard"):
+        p = sub.add_parser(name, help={"tasks": "List local project tasks",
+             "report": "Read historical task metadata by ID",
+             "dashboard": "Export a private offline HTML dashboard"}[name])
+        p.add_argument("--repo", type=Path, default=Path.cwd())
+        p.add_argument("--runs-dir", type=Path, default=Path.home()/".nova"/"runs")
+        if name == "report":
+            p.add_argument("task_id")
+        else:
+            p.add_argument("--limit", type=int, default=30 if name == "tasks" else 100)
+        if name == "tasks":
+            p.add_argument("--phase", choices=PHASES)
+        if name == "dashboard":
+            p.add_argument("--output", type=Path, required=True)
     sub.add_parser("readiness", help="Probe CLI versions and optional dependencies without model calls")
     evolve = sub.add_parser("evolve", help="Controlled local harness experiments")
     actions = evolve.add_subparsers(dest="evolution_action", required=True)
@@ -95,9 +124,28 @@ def main():
     args = parser.parse_args()
     try:
         if os.environ.get("NOVA_INTERNAL") == "1" and args.action in (
-            "run", "resume", "submit", "init", "sync", "package", "feedback"
+            "run", "resume", "submit", "init", "sync", "package", "feedback", "onboard", "task"
         ):
             raise Blocked("nested NOVA operation from a worker is prohibited")
+        if args.action in ("onboard", "task", "tasks", "report", "dashboard"):
+            if args.action == "onboard":
+                result = onboard(args.repo, args.apply,
+                                 [json.loads(x) for x in args.check] if args.check else None, args.hooks)
+            elif args.action == "task":
+                result = task(args.repo, args.requirement, args.accept, args.primary, args.mode,
+                              args.prefer, [json.loads(x) for x in args.check] if args.check else None,
+                              args.approve)
+                if args.approve is not None:
+                    result = {k: result.get(k) for k in ("id", "phase", "branch", "workspace",
+                              "reason", "round", "routing", "escalation")}
+            elif args.action == "tasks":
+                result = tasks(args.repo, args.runs_dir, args.phase, args.limit)
+            elif args.action == "report":
+                result = report(args.repo, args.runs_dir, args.task_id)
+            else:
+                result = dashboard(args.repo, args.runs_dir, args.output, args.limit)
+            print(json.dumps(result, ensure_ascii=True, indent=2))
+            return 1 if args.action == "task" and args.approve is not None and result["phase"] != "verified" else 0
         if args.action == "evolve":
             if args.evolution_action == "plan":
                 result = plan(args.repo, args.suite, args.algorithm, args.trials, args.repetitions, args.runs_dir)
