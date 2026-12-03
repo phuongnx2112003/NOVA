@@ -43,7 +43,7 @@ class DeliveryTests(unittest.TestCase):
         if role=="reviewer":
             answer = json.dumps({"status":"PASS","criteria":[{"id":1,"status":"PASS",
                 "evidence":"answer.txt"}],"findings":[]})
-        return AgentAnswer(answer,{"input_tokens":10,"output_tokens":2,"total_tokens":12})
+        return AgentAnswer(answer,{"source":"codex_turn_completed","input_tokens":10,"output_tokens":2,"total_tokens":12})
 
     def preview(self):
         return deliver(self.repo,self.runs,self.folder.name)
