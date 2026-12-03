@@ -155,3 +155,7 @@ Native approval binds the resolved request, Git baseline and selected route. Can
 ## v1.2 Developer experience
 
 `onboard` → project profile and native installer; `task` → temporary request → existing native preview/approval/submit; `tasks`/`report` → project-scoped capsule metadata; `dashboard` → escaped offline HTML snapshot. No new execution authority, automatic test approval, web service or background worker. All runtime gates remain in the existing controller.
+
+## v1.3 Advanced context
+
+Filtered committed-path inventory → bounded source scan → Python AST / JS-TS heuristic / lexical fallback → symbol and local import index → hybrid relevance → bounded one-hop neighbor selection → progressively reduced line excerpts under the existing UTF-8 budget. Parser cache is bounded and process-local; changed content gets a new cache entry. Reviewer still receives no automatic source excerpts. Code graph edges are static import hints rather than a complete dependency or call graph. See docs/context.md.
