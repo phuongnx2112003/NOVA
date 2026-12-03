@@ -51,10 +51,11 @@ def preflight(paths, diff, config):
             findings.append({"kind": "protected_path", "path": path})
         if SECRET_PATH.search(normalized):
             findings.append({"kind": "sensitive_path", "path": path})
-    # Scan added lines only; file path and line content never become evidence.
+    # A diff is disclosed to another provider: scan added, deleted and context lines.
+    # A deletion containing a secret needs a separately reviewed remediation.
     for line in diff.splitlines():
-        if line.startswith("+") and not line.startswith("+++ ") and SECRET_TEXT.search(line[1:]):
-            findings.append({"kind": "possible_secret_in_added_line"})
+        if line.startswith(("+", "-", " ")) and not line.startswith(("+++ ", "--- ")) and SECRET_TEXT.search(line[1:]):
+            findings.append({"kind": "possible_secret_in_diff"})
             break
     return findings
 

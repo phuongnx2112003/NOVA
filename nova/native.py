@@ -141,7 +141,14 @@ def load_request(repo, path):
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or set(data) - (set(DEFAULTS) | {"requirement", "criteria"}):
         raise Blocked("invalid request fields")
-    d = {**profile(root), **data}
+    defaults = profile(root)
+    d = {**defaults, **data}
+    # Requests may add protected paths but cannot remove project protections.
+    for v in (defaults["verification"], d["verification"]):
+        if not isinstance(v, dict) or not isinstance(v.get("protected_paths", []), list):
+            raise Blocked("invalid verification policy")
+    d["verification"] = {**d["verification"], "protected_paths":
+        defaults["verification"].get("protected_paths", []) + d["verification"].get("protected_paths", [])}
     req, criteria = d.get("requirement"), d.get("criteria")
     if not isinstance(req, str) or not req.strip() or not isinstance(criteria, list) or not criteria or any(
         not isinstance(c, str) or not c.strip() for c in criteria
@@ -163,21 +170,30 @@ def load_request(repo, path):
     return root, d
 
 
-def submit(repo, path, preview=False, expected_route=None):
+def submit(repo, path, preview=False, expected_route=None, expected_request=None):
     root, d = load_request(repo, path)
     routing = resolve(d["requirement"], d["criteria"], d["primary"], d["mode"], d["preferred"])
+    base = git(root, "rev-parse", "HEAD")
+    approval = digest(json.dumps({"repository": str(root), "base": base, "request": d,
+        "primary": routing["primary"], "mode": routing["mode"]},
+        sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode())
     if preview:
-        return {"repository": str(root), "request": d, "routing": routing,
-                "approval_route": routing["primary"] + ":" + routing["mode"], "executed": False}
+        return {"repository": str(root), "base": base, "request": d, "routing": routing,
+                "approval_route": routing["primary"] + ":" + routing["mode"],
+                "approval_request": approval, "executed": False}
     if os.environ.get("NOVA_INTERNAL") == "1":
         raise Blocked("nested NOVA run prohibited")
     if (d["primary"] == "auto" or d["mode"] == "auto") and not expected_route:
         raise Blocked("auto submission requires --expect-route from an approved preview")
+    if expected_request != approval:
+        raise Blocked("request approval missing or changed; preview and pass --expect-request")
     folder = start(root, d["requirement"], d["criteria"], d["checks"],
                    d["primary"], d["mode"], d["repairs"], d["timeout"],
                    preferred=d["preferred"], expected_route=expected_route,
                    context_bytes=d["context_bytes"], verification=d["verification"])
     print(f"Task folder: {folder}", flush=True)
+    if json.loads((folder / "state.json").read_text(encoding="utf-8"))["base"] != base:
+        raise Blocked("repository HEAD changed since preview; inspect retained run")
     return execute(folder)
 
 

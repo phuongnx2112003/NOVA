@@ -16,6 +16,9 @@ class NativeTests(unittest.TestCase):
         self.repo = self.root / "repo"
         self.repo.mkdir()
         git(self.repo, "init")
+        git(self.repo, "config", "user.name", "NOVA test")
+        git(self.repo, "config", "user.email", "nova@example.invalid")
+        git(self.repo, "commit", "--allow-empty", "-m", "base")
 
     def test_install_sync(self):
         report = install(self.repo)

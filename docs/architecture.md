@@ -147,3 +147,7 @@ flowchart TD
 ```
 
 The search space is a closed composition of executable configuration knobs, not arbitrary code generation. UCT explores a tree of configuration prefixes without repeated candidates; LinUCB fits a shared regularized linear model using configuration and suite-context features. Both use actual dev outcomes with a small elapsed-time penalty. Holdout results never update search. The promotion gate requires complete matching evidence, at least two repeats, all candidate holdout tasks verified and no paired regression. It is a screening rule, not statistical significance. AHE-inspired failure observations guide candidate ordering; root-cause inference and autonomous skill/source rewriting are deferred. Separate experiment artifacts from normal task metrics. Governance remains human approval, protected checks, constrained changes and exact-byte rollback; local files and native CLI permissions are not a hostile-code security boundary.
+
+## v1.1 Audit hardening
+
+Native approval binds the resolved request, Git baseline and selected route. Canonical evidence reports are invalidated on replay and hashed on verification; resume and promotion recheck hashes. POSIX timeouts/interruption terminate the ordinary process group. Unknown phases and mismatched workspaces fail closed. These controls mitigate accidental misuse; local files, agent tools and subprocesses remain trusted and OS/network isolation is not provided. See readiness.md for limitations and verification procedure.

@@ -1,4 +1,5 @@
 import json
+import hashlib
 import sys
 import tempfile
 import unittest
@@ -124,10 +125,13 @@ class EvolutionTests(unittest.TestCase):
                      "context_bytes":config["context_bytes"],"max_repairs":config["repairs"],
                      "timeout":config["timeout"],"phase":"verified" if passed else "blocked",
                      "routing":{"requested_primary":config["primary"],"requested_mode":config["mode"]},
-                     "verified_tree":"fixture-tree"}
-            (folder/"state.json").write_text(json.dumps(state))
+                     "verified_tree":"fixture-tree", "harness_version":"1.1.0", "workspace":str(folder/"workspace")}
             if passed:
-                (folder/"verification.json").write_text(json.dumps({"tree":"fixture-tree","status":"PASS","strict_mapping":True}))
+                for name in ("security","evidence","review","verification"):
+                    (folder/(name+".json")).write_text(json.dumps({"tree":"fixture-tree","status":"PASS","strict_mapping":True}))
+                state["evidence_hashes"] = {name:hashlib.sha256((folder/(name+".json")).read_bytes()).hexdigest()
+                                            for name in ("security","evidence","review","verification")}
+            (folder/"state.json").write_text(json.dumps(state))
             return {"verified":passed,"seconds":2 if baseline else 1,"task_id":task_id,"phase":state["phase"]}
         return run
 
@@ -142,7 +146,8 @@ class EvolutionTests(unittest.TestCase):
         self.assertTrue(all(x[0]=="holdout" for x in calls[8:]))
         self.assertTrue(report["report"]["gate"]["eligible"])
         self.assertEqual(self.profile.read_bytes(),original)
-        result = promote(out,report["approval"])
+        with patch("nova.evolution.snapshot", return_value="fixture-tree"):
+            result = promote(out,report["approval"])
         after = json.loads(self.profile.read_bytes())
         before = json.loads(original)
         for key in set(before)-{"context_bytes","preferred","mode"}:
@@ -165,7 +170,8 @@ class EvolutionTests(unittest.TestCase):
         r = experiment(p,p["approval"],out,self.fake_runner(p,[]))
         (out/"runs"/"000000000010"/"verification.json").unlink()
         with self.assertRaises((Blocked,OSError)):
-            promote(out,r["approval"])
+            with patch("nova.evolution.snapshot", return_value="fixture-tree"):
+                promote(out,r["approval"])
 
     @patch("nova.routing.available_agents", return_value={"claude":True,"codex":True})
     def test_actual_trial_uses_pipeline(self, _):
