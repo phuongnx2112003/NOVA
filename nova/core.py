@@ -4,12 +4,14 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import uuid
 from pathlib import Path
 from datetime import datetime, timezone
 from .routing import resolve, scope_guard
 from .context import DEFAULT_BUDGET, build_context, checkpoint, validate_budget
+from .verification import policy, preflight, evidence_contract
 
 
 class Blocked(RuntimeError):
@@ -101,10 +103,11 @@ def validate_checks(checks):
 
 def start(repo, requirement, criteria, checks, primary="claude", mode="standard",
           repairs=2, timeout=600, home=None, preferred="claude", expected_route=None,
-          context_bytes=DEFAULT_BUDGET):
+          context_bytes=DEFAULT_BUDGET, verification=None):
     validate_checks(checks)
     try:
         validate_budget(context_bytes)
+        verification = policy(verification, len(criteria), len(checks))
     except ValueError as exc:
         raise Blocked(str(exc)) from None
     if not requirement.strip() or not criteria or any(not c.strip() for c in criteria):
@@ -136,7 +139,7 @@ def start(repo, requirement, criteria, checks, primary="claude", mode="standard"
                  base=base, requirement=requirement, criteria=criteria, checks=checks,
                  primary=primary, mode=mode, max_repairs=repairs, timeout=timeout,
                  phase="planning", round=0, feedback="", events=[], routing=routing,
-                 context_bytes=context_bytes)
+                 context_bytes=context_bytes, verification=verification)
     save(folder / "state.json", state)
     save(folder / "checkpoint.json", checkpoint(state))
     return folder
@@ -163,6 +166,7 @@ def execute(folder, agent_call=invoke):
     try:
         state = json.loads(state_path.read_text(encoding="utf-8"))
         cwd = state["workspace"]
+        config = policy(state.get("verification"), len(state["criteria"]), len(state["checks"]))
         primary = state["primary"]
         secondary = "codex" if primary == "claude" else "claude"
         contract = json.dumps({"requirement": state["requirement"],
@@ -220,12 +224,17 @@ def execute(folder, agent_call=invoke):
                 tree = snapshot(state)
                 names = git(cwd, "diff", "--cached", "--name-only", "-z", "--no-renames",
                             state["base"], "--").split("\0")
+                diff = git(cwd, "diff", "--cached", "--no-ext-diff", state["base"], "--")
+                findings = preflight([p for p in names if p], diff, config)
+                save(folder / "security.json", {"tree": tree, "status": "FAIL" if findings else "PASS", "findings": findings})
+                if findings:
+                    update("blocked", reason="protected path or possible secret detected; inspect security.json")
+                    return state
                 escalation = scope_guard([p for p in names if p], state["mode"])
                 if escalation:
                     update("blocked", escalation=escalation, reason=escalation["reason"] +
                            "; approve a new " + escalation["recommended_mode"].upper() + " run")
                     return state
-                diff = git(cwd, "diff", "--cached", "--no-ext-diff", state["base"], "--")
                 if not diff:
                     raise Blocked("no changes produced; no delivery approved")
                 if len(diff) > 100_000:
@@ -235,10 +244,25 @@ def execute(folder, agent_call=invoke):
                     p = run(argv, cwd, state["timeout"])
                     log = folder / f'{state["round"]}-check-{i}.txt'
                     log.write_text(p.stdout + "\n" + p.stderr, encoding="utf-8")
-                    evidence.append({"argv": argv, "exit_code": p.returncode,
+                    evidence.append({"id": f"check-{i+1}", "argv": argv, "exit_code": p.returncode,
                                      "log": log.name, "tree": tree})
+                    if snapshot(state) != tree:
+                        raise Blocked("verification command modified tracked/nonignored files")
                 if snapshot(state) != tree:
                     raise Blocked("verification commands modified tracked/nonignored files")
+                for i, scenario in enumerate(config["browser"], 1):
+                    # Unique artifact folder on replay, including after interruption.
+                    artifact = folder / f'round-{state["round"]}-browser-{i}-{uuid.uuid4().hex[:8]}'
+                    p = run([sys.executable, str(Path(__file__).with_name("browser.py")), str(artifact)],
+                            cwd, state["timeout"], input_text=json.dumps(scenario),
+                            env={**os.environ, "NOVA_INTERNAL": "1"})
+                    log = folder / f'{artifact.name}.txt'
+                    log.write_text(p.stdout + "\n" + p.stderr, encoding="utf-8")
+                    evidence.append({"id": f"browser-{i}", "argv": ["NOVA browser scenario", str(i)],
+                                     "exit_code": p.returncode, "log": log.name, "tree": tree,
+                                     "artifacts": artifact.name})
+                    if snapshot(state) != tree:
+                        raise Blocked("browser scenario modified tracked/nonignored files")
                 save(folder / "evidence.json", evidence)
                 reviewer = primary if state["mode"] == "fast" else secondary
                 answer = call(reviewer, "reviewer", "Review the diff and criteria independently. Do not edit. "
@@ -251,7 +275,10 @@ def execute(folder, agent_call=invoke):
                 if snapshot(state) != tree:
                     raise Blocked("reviewer modified workspace; review invalidated")
                 save(folder / "review.json", review)
-                if review["status"] == "PASS" and all(e["exit_code"] == 0 for e in evidence):
+                report = evidence_contract(state["criteria"], config["criterion_checks"], evidence, review, tree)
+                save(folder / "verification.json", report)
+                if (review["status"] == "PASS" and report["status"] == "PASS"
+                        and all(e["exit_code"] == 0 for e in evidence)):
                     update("verified", verified_tree=tree, reason="checks and review passed; human review required before merge")
                     return state
                 if review["status"] == "BLOCKED" or state["round"] >= state["max_repairs"]:

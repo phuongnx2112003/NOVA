@@ -27,9 +27,11 @@ def main():
     run.add_argument("--repairs", type=int, default=2)
     run.add_argument("--timeout", type=int, default=600)
     run.add_argument("--context-bytes", type=int, default=DEFAULT_BUDGET)
+    run.add_argument("--verification", type=Path, help="Trusted verification policy JSON file")
     for name in ("resume", "status"):
         sub.add_parser(name).add_argument("folder", type=Path)
     sub.add_parser("doctor")
+    sub.add_parser("evidence", help="Read historical verification evidence").add_argument("folder", type=Path)
     context = sub.add_parser("context", help="Inspect bounded local context without calling agents")
     context.add_argument("requirement")
     context.add_argument("--repo", type=Path, default=Path.cwd())
@@ -87,6 +89,13 @@ def main():
                 pack.pop("text")
             print(json.dumps(pack, ensure_ascii=True, indent=2))
             return 0
+        if args.action == "evidence":
+            result = {}
+            for name in ("security", "evidence", "verification"):
+                path = args.folder / (name + ".json")
+                result[name] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+            print(json.dumps(result, ensure_ascii=True, indent=2))
+            return 0
         if args.action == "handoff":
             state = json.loads((args.folder / "state.json").read_text(encoding="utf-8"))
             print(json.dumps(checkpoint(state), ensure_ascii=True, indent=2))
@@ -108,7 +117,8 @@ def main():
         if args.action == "run":
             folder = start(args.repo, args.requirement, args.accept,
                            [json.loads(s) for s in args.check], args.primary, args.mode,
-                           args.repairs, args.timeout, preferred=args.prefer, context_bytes=args.context_bytes)
+                           args.repairs, args.timeout, preferred=args.prefer, context_bytes=args.context_bytes,
+                           verification=json.loads(args.verification.read_text(encoding="utf-8")) if args.verification else None)
             print(f"Task folder: {folder}", flush=True)
             state = execute(folder)
         elif args.action == "resume":

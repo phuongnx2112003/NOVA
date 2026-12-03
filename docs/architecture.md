@@ -94,3 +94,19 @@ flowchart TD
 ```
 
 Planner and Builder receive relevant excerpts and selected project facts. Reviewer receives curated facts and the controller's independent diff, not the builder's reasoning transcript. The user owns project memory; the runtime does not promote it. Context metadata and checkpoints are local. Source retrieval is bounded lexical search, not a full dependency graph. Budget measures supplemental UTF-8 bytes, not native token use. Controller-level checkpoint reconstruction complements but does not replace native context compaction. Mid-task provider migration and semantic retrieval remain future work.
+
+## v0.5 Advanced verification
+
+```mermaid
+flowchart TD
+ B[Candidate Git tree] --> P[Protected path and added-line secret gate]
+ P -->|fail| X[Blocked]
+ P -->|pass| T[Trusted subprocess checks]
+ T --> S[Optional local browser scenarios and mock responses]
+ S --> R[Independent or FAST self review]
+ R --> E[Criterion evidence contract bound to tree]
+ E -->|all checks and review pass| V[Verified candidate]
+ E -->|fail| L[Bounded repair or blocked]
+```
+
+Verification policy is resolved before execution and persisted in task state. Default protected paths cannot be removed via request. Browser config is optional, user-approved, and executed from the task worktree; screenshot artifacts are for manual visual review. The security gate and context filtering are heuristics, not an OS sandbox. Criterion links are optional for backward compatibility. Unlinked criteria are labeled rather than presented as deterministic coverage. Full holdout isolation, visual scoring, dependency scanning integration, comprehensive accessibility and multi-service twins remain future work.

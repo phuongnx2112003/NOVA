@@ -6,3 +6,5 @@ description: Review a change independently without editing.
 # nova-review
 
 Inspect the requirement, Git diff and surrounding code. Report concrete defects with severity, file/line, evidence and correction. Distinguish executed tests from unrun tests. Do not edit source. For a NOVA task read its state/evidence and compare to the actual diff. Manual review is not controller verification.
+
+For NOVA runs inspect `nova evidence PATH` and the exact Git tree. A screenshot is evidence for human visual review, not proof of visual quality; a linked check's exit code does not prove adequate coverage. Do not approve weakened tests or protected paths.

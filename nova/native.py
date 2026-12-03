@@ -12,11 +12,12 @@ from . import __version__
 from .core import Blocked, git, start, execute, validate_checks
 from .routing import resolve
 from .context import DEFAULT_BUDGET, MEMORY_PATH, validate_budget
+from .verification import policy
 
 SKILLS = ("nova-plan", "nova-build", "nova-review", "nova-debug", "nova-handoff",
           "nova-learn", "nova-evolve", "nova-status")
 DEFAULTS = {"primary": "auto", "mode": "auto", "preferred": "claude",
-            "checks": [], "repairs": 2, "timeout": 600, "context_bytes": DEFAULT_BUDGET}
+            "checks": [], "repairs": 2, "timeout": 600, "context_bytes": DEFAULT_BUDGET, "verification": {}}
 RULES = """# NOVA coding instructions
 Inspect the codebase before editing. Define acceptance criteria and trusted checks.
 Keep changes in scope. Never weaken tests or fabricate evidence.
@@ -156,6 +157,7 @@ def load_request(repo, path):
             raise Blocked(f"invalid {key}")
     try:
         validate_budget(d["context_bytes"])
+        d["verification"] = policy(d["verification"], len(criteria), len(d["checks"]))
     except ValueError as exc:
         raise Blocked(str(exc)) from None
     return root, d
@@ -174,7 +176,7 @@ def submit(repo, path, preview=False, expected_route=None):
     folder = start(root, d["requirement"], d["criteria"], d["checks"],
                    d["primary"], d["mode"], d["repairs"], d["timeout"],
                    preferred=d["preferred"], expected_route=expected_route,
-                   context_bytes=d["context_bytes"])
+                   context_bytes=d["context_bytes"], verification=d["verification"])
     print(f"Task folder: {folder}", flush=True)
     return execute(folder)
 

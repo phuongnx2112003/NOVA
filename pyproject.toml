@@ -4,12 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nova-personal-harness"
-version = "0.4.0"
+version = "0.5.0"
 requires-python = ">=3.10"
 dependencies = []
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.12,<2"]
+browser = ["playwright>=1.40,<2"]
 
 [project.scripts]
 nova = "nova.__main__:main"
