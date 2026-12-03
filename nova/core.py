@@ -17,6 +17,7 @@ from .routing import resolve, scope_guard
 from .context import DEFAULT_BUDGET, build_context, checkpoint, validate_budget
 from .verification import policy, preflight, evidence_contract
 from .learning import experience, record_round, round_observation
+from .telemetry import AgentAnswer, claude_result, codex_usage, call_event, finish_event
 
 
 class Blocked(RuntimeError):
@@ -74,11 +75,11 @@ def command(agent, role, prompt, output):
         raise Blocked(f"{agent} CLI not found; install and sign in first")
     read_only = role != "builder"
     if agent == "codex":
-        return [exe, "-a", "never", "exec", "--sandbox",
+        return [exe, "-a", "never", "exec", "--json", "--sandbox",
                 "read-only" if read_only else "workspace-write",
                 "--output-last-message", str(output), "-"]
     if agent == "claude":
-        args = [exe, "-p", "--output-format", "text", "--permission-mode",
+        args = [exe, "-p", "--output-format", "json", "--permission-mode",
                 "plan" if read_only else "acceptEdits"]
         # Avoid granting Bash/MCP in unattended Claude invocations.
         args += ["--tools", "Read,Glob,Grep" if read_only else "Read,Glob,Grep,Edit,Write"]
@@ -91,12 +92,23 @@ def invoke(agent, role, prompt, cwd, timeout):
         output = Path(temp) / "answer.txt"
         p = run(command(agent, role, prompt, output), cwd, timeout, input_text=prompt,
                 env={**os.environ, "NOVA_INTERNAL": "1"})
-        if p.returncode:
-            raise Blocked(f"{agent}/{role} exited {p.returncode}; inspect CLI authentication/permissions")
-        answer = output.read_text(encoding="utf-8") if agent == "codex" else p.stdout
-        if not answer.strip():
-            raise Blocked(f"{agent}/{role} returned no answer")
-        return answer.strip()
+        usage = None
+        answer = None
+        try:
+            if agent == "claude":
+                answer, usage = claude_result(p.stdout)
+            else:
+                usage = codex_usage(p.stdout)
+                if not p.returncode:
+                    answer = output.read_text(encoding="utf-8")
+        except (ValueError, OSError):
+            # Do not retry a potentially paid/mutating invocation on format errors.
+            answer = None
+        if p.returncode or not isinstance(answer, str) or not answer.strip():
+            error = Blocked(f"{agent}/{role} failed or returned no valid answer; inspect CLI version/authentication/permissions")
+            error.usage = usage
+            raise error
+        return AgentAnswer(answer.strip(), usage)
 
 
 def review_result(text, count):
@@ -172,7 +184,7 @@ def start(repo, requirement, criteria, checks, primary="claude", mode="standard"
                  primary=primary, mode=mode, max_repairs=repairs, timeout=timeout,
                  phase="planning", round=0, feedback="", events=[], routing=routing,
                  context_bytes=context_bytes, verification=verification,
-                 learning_calls=[], learning_rounds=[], harness_version=__version__)
+                 learning_calls=[], learning_rounds=[], learning_checks=[], harness_version=__version__)
     save(folder / "state.json", state)
     save(folder / "checkpoint.json", checkpoint(state))
     return folder
@@ -228,6 +240,7 @@ def execute(folder, agent_call=invoke):
 
         def call(agent, role, prompt):
             # Fresh context per role and round; never import opaque provider history.
+            context_started = time.monotonic()
             pack = build_context(cwd, state["requirement"], state["criteria"],
                                  state.get("context_bytes", DEFAULT_BUDGET), role)
             label = f'context-{state["round"]}-{role}-{agent}.json'
@@ -243,25 +256,54 @@ def execute(folder, agent_call=invoke):
             for prior in attempts:
                 if prior["status"] == "running":
                     prior["status"] = "interrupted"
-            event = {"agent": agent, "role": role, "round": state["round"],
-                     "status": "running", "elapsed_ms": 0, "context_bytes": pack["used_bytes"]}
+            event = call_event(agent, role, state["round"], pack["used_bytes"],
+                               round((time.monotonic()-context_started)*1000))
             attempts.append(event)
             save(state_path, state)
             started = time.monotonic()
+            value = None
+            status = "failed"
             try:
                 answer = agent_call(agent, role, rules + "\n" + prompt + supplement, cwd, state["timeout"])
                 (folder / f'{state["round"]}-{role}-{agent}.txt').write_text(answer, encoding="utf-8")
-                event["status"] = "completed"
+                value = answer
+                status = "completed"
                 return answer
-            except (KeyboardInterrupt, SystemExit):
-                event["status"] = "interrupted"
+            except (KeyboardInterrupt, SystemExit) as exc:
+                status = "interrupted"
+                value = exc
                 raise
-            except Exception:
-                event["status"] = "failed"
+            except Exception as exc:
+                value = exc
                 raise
             finally:
-                event["elapsed_ms"] = round((time.monotonic() - started) * 1000)
+                finish_event(event, started, status, value)
                 save(state_path, state)
+
+        def timed_check(key, argv, input_text=None):
+            rows = state.setdefault("learning_checks", [])
+            for old in rows:
+                if old["status"] == "running":
+                    old["status"] = "interrupted"
+            event = {"id":key,"round":state["round"],"status":"running",
+                     "elapsed_ms":None,"exit_code":None}
+            rows.append(event)
+            save(state_path,state)
+            began = time.monotonic()
+            try:
+                result = run(argv,cwd,state["timeout"],input_text=input_text,
+                             env={**os.environ,"NOVA_INTERNAL":"1"})
+                event.update(status="completed",exit_code=result.returncode)
+                return result
+            except (KeyboardInterrupt,SystemExit):
+                event["status"]="interrupted"
+                raise
+            except Exception:
+                event["status"]="failed"
+                raise
+            finally:
+                event["elapsed_ms"]=round((time.monotonic()-began)*1000)
+                save(state_path,state)
 
         if state["phase"] == "verified":
             try:
@@ -319,7 +361,7 @@ def execute(folder, agent_call=invoke):
                     raise Blocked("diff exceeds review budget; split task into smaller changes")
                 evidence = []
                 for i, argv in enumerate(state["checks"]):
-                    p = run(argv, cwd, state["timeout"], env={**os.environ, "NOVA_INTERNAL": "1"})
+                    p = timed_check(f"check-{i+1}", argv)
                     log = folder / f'{state["round"]}-check-{i}.txt'
                     log.write_text(p.stdout + "\n" + p.stderr, encoding="utf-8")
                     evidence.append({"id": f"check-{i+1}", "argv": argv, "exit_code": p.returncode,
@@ -331,9 +373,9 @@ def execute(folder, agent_call=invoke):
                 for i, scenario in enumerate(config["browser"], 1):
                     # Unique artifact folder on replay, including after interruption.
                     artifact = folder / f'round-{state["round"]}-browser-{i}-{uuid.uuid4().hex[:8]}'
-                    p = run([sys.executable, str(Path(__file__).with_name("browser.py")), str(artifact)],
-                            cwd, state["timeout"], input_text=json.dumps(scenario),
-                            env={**os.environ, "NOVA_INTERNAL": "1"})
+                    p = timed_check(f"browser-{i}",
+                        [sys.executable, str(Path(__file__).with_name("browser.py")), str(artifact)],
+                        input_text=json.dumps(scenario))
                     log = folder / f'{artifact.name}.txt'
                     log.write_text(p.stdout + "\n" + p.stderr, encoding="utf-8")
                     evidence.append({"id": f"browser-{i}", "argv": ["NOVA browser scenario", str(i)],

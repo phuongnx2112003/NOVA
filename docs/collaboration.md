@@ -32,3 +32,7 @@ The second command reads normal integration task metadata when available. Histor
 ## Limits
 
 File ownership is checked after edits, not enforced by an OS sandbox. Detached worktrees share Git metadata and local process privileges; native CLI tools, hooks, credentials, ignored files and subprocesses remain trusted. Static protection/secret heuristics are incomplete. No automated conflict resolution, parallel repair, task-level cancellation, external hidden holdout, full autonomous scheduling or third-party reviewer is provided. Worker calls do not enter normal task metrics. Live authenticated parallel behavior and real-world speedup require local testing; unit tests use fake agents and real worktrees.
+
+## v1.5 telemetry update
+
+Each worker now records sanitized call metadata in telemetry.json; successful worker candidate reports include usage_summary, and the collaboration report records elapsed_ms. Use nova observe with the appropriate run and collaboration roots to include these calls without double-counting final integration. This supersedes the earlier note about worker calls being absent from observability (ordinary v0.6 metrics still exclude them). No live speedup claim.

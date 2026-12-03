@@ -15,6 +15,7 @@ from .evolution import plan, experiment, promote, rollback
 from .readiness import readiness
 from .dx import onboard, task, tasks, report, dashboard, PHASES
 from .collaboration import preview as collaboration_preview, collaborate
+from .telemetry import trace, project_usage, compare_traces, budget_check, export_html
 
 
 def main():
@@ -36,6 +37,17 @@ def main():
     for name in ("resume", "status"):
         sub.add_parser(name).add_argument("folder", type=Path)
     sub.add_parser("doctor")
+    p = sub.add_parser("trace", help="Read sanitized historical agent/check telemetry")
+    p.add_argument("folder", type=Path)
+    p = sub.add_parser("compare-traces", help="Compare two task traces with matching contracts")
+    p.add_argument("baseline", type=Path)
+    p.add_argument("candidate", type=Path)
+    p = sub.add_parser("observe", help="Aggregate project-local usage and timing")
+    p.add_argument("--repo", type=Path, default=Path.cwd())
+    p.add_argument("--runs-dir", type=Path, default=Path.home()/".nova"/"runs")
+    p.add_argument("--collaborations-dir", type=Path, default=Path.home()/".nova"/"collaborations")
+    p.add_argument("--max-observed-tokens", type=int, help="Post-run audit threshold; not a live quota cap")
+    p.add_argument("--html", type=Path, help="Export sanitized offline HTML to a new file")
     collab = sub.add_parser("collaborate", help="Approved multi-agent DAG execution")
     actions = collab.add_subparsers(dest="collaboration_action", required=True)
     for action in ("plan", "run"):
@@ -146,6 +158,19 @@ def main():
             "run", "resume", "submit", "init", "sync", "package", "feedback", "onboard", "task"
         ):
             raise Blocked("nested NOVA operation from a worker is prohibited")
+        if args.action in ("trace","compare-traces","observe"):
+            if args.action == "trace":
+                result = trace(args.folder)
+            elif args.action == "compare-traces":
+                result = compare_traces(args.baseline,args.candidate)
+            else:
+                result = project_usage(root_for(args.repo),args.runs_dir,args.collaborations_dir)
+                if args.max_observed_tokens is not None:
+                    result["budget_audit"] = budget_check(result,args.max_observed_tokens)
+                if args.html:
+                    result["html"] = export_html(result,root_for(args.repo),args.html)
+            print(json.dumps(result,ensure_ascii=True,indent=2))
+            return 1 if result.get("budget_audit",{}).get("status") in ("EXCEEDED","UNKNOWN") else 0
         if args.action == "collaborate":
             if args.collaboration_action == "plan":
                 result = collaboration_preview(args.repo,args.spec)
