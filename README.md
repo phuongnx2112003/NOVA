@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v0.4
+# NOVA Personal Harness — v0.5
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -130,3 +130,54 @@ The controller stores checkpoint.json at creation, before each agent invocation 
 Resume uses fresh agent calls with the persisted contract, plan, feedback and retrieved context. Interrupted phases can be replayed; terminal blocked tasks still require human intervention. Switching provider roles in the middle of a run is not implemented. Checkpoints can be sensitive and remain local; share only with authorized recipients.
 
 After upgrading, run nova sync in your project, review and commit the generated files. Native session discovery, actual token savings and long-running provider behavior require live testing.
+
+## Advanced verification (v0.5)
+
+Every run checks candidate changed paths and added diff lines before executing configured checks or sending the diff for review. The default protected paths are .nova, .claude, .codex, .agents, AGENTS.md, CLAUDE.md and .github/workflows. Add literal repository-relative test paths to protect existing holdout tests from edits/deletions/renames. This prevents changes to those paths at the gate, not reads or hostile process access; use independent tests outside the worktree and OS isolation for stronger protection. If you need to change the harness or protected files, do so through an explicitly reviewed separate workflow.
+
+The security gate rejects common sensitive file paths and heuristic added-line credential patterns. Findings do not reproduce matched secret values. False positives and false negatives are possible; this is not a complete scanner, dependency audit, or sandbox. Earlier agent context, native tools, logs and Git history are outside this gate.
+
+Supply a verification object in a native request or project profile, or a JSON file with direct CLI `nova run ... --verification /path/to/policy.json`. Example for two acceptance criteria and two existing check commands:
+
+```json
+{"protected_paths":["tests/holdout"],"criterion_checks":{"1":["check-1"],"2":["check-2"]},"browser":[]}
+```
+
+Each command's one-based ID is check-N; browser scenarios are browser-N. If criterion_checks is nonempty, every acceptance criterion must link to at least one valid check. Successful mapped checks on the same Git tree and PASS reviewer verdict are required; all configured checks must still pass. Without mapping, legacy requests remain valid, with UNLINKED deterministic coverage explicitly reported. Mapping expresses user-approved test intent, not proof that a test adequately verifies a criterion.
+
+```sh
+nova evidence ~/.nova/runs/TASK_ID
+```
+
+Evidence is historical: inspect the tree ID and use resume to invalidate stale verified workspaces. security.json, evidence.json and verification.json report findings, real exit codes and criterion links. A blocked run may lack later reports; earlier round artifacts may remain. No automatic merge or deployment.
+
+### Optional browser and scenario testing
+
+```sh
+python -m pip install -e '.[browser]'
+python -m playwright install chromium
+```
+
+Use a trusted local application server command with an unused loopback port, run from the candidate worktree. Example verification object (static HTML project):
+
+```json
+{
+  "protected_paths": ["tests/holdout"],
+  "criterion_checks": {"1":["browser-1"]},
+  "browser": [{
+    "url": "http://127.0.0.1:8765",
+    "server": ["python","-m","http.server","8765","--bind","127.0.0.1"],
+    "viewport": [390,844],
+    "steps": [
+      {"op":"visible","selector":"h1"},
+      {"op":"no_overflow"},
+      {"op":"image_alt"}
+    ],
+    "mocks": {"/api/products":{"status":503,"body":{"error":"unavailable"}}}
+  }]
+}
+```
+
+Supported operations: click, fill, visible, text (exact normalized text), no_overflow, image_alt (attribute presence only). Each scenario needs at least one assertion. The runner launches a fresh browser and local server, rejects occupied ports, blocks ordinary browser requests to other origins and can fulfill same-origin paths using static JSON responses. It captures a screenshot and server log in a unique run artifact directory; failures block verification or enter the bounded repair loop. Mock requests are not required to occur, and no automatic visual similarity score or WCAG certification is claimed. This is lightweight scenario mocking, not a full Digital Twin Universe.
+
+Use isolated test environments and fake data. Browser routing is not OS/network isolation (server processes, redirects, WebSockets and descendants may require additional controls). Server shutdown is best effort; outer timeout can interrupt cleanup. Do not run against production or use real credentials. Screenshots/logs remain local and may contain private data. Dependency scanning and full accessibility/visual evaluation can be added as explicitly trusted check commands; NOVA does not bundle scanners. Browser/CLI integration and test adequacy must be validated in the actual project.
