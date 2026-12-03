@@ -11,11 +11,12 @@ from pathlib import Path
 from . import __version__
 from .core import Blocked, git, start, execute, validate_checks
 from .routing import resolve
+from .context import DEFAULT_BUDGET, MEMORY_PATH, validate_budget
 
 SKILLS = ("nova-plan", "nova-build", "nova-review", "nova-debug", "nova-handoff",
           "nova-learn", "nova-evolve", "nova-status")
 DEFAULTS = {"primary": "auto", "mode": "auto", "preferred": "claude",
-            "checks": [], "repairs": 2, "timeout": 600}
+            "checks": [], "repairs": 2, "timeout": 600, "context_bytes": DEFAULT_BUDGET}
 RULES = """# NOVA coding instructions
 Inspect the codebase before editing. Define acceptance criteria and trusted checks.
 Keep changes in scope. Never weaken tests or fabricate evidence.
@@ -114,12 +115,17 @@ def install(repo, hooks=False):
         raise Blocked("refusing to overwrite unmanaged or edited files: " + ", ".join(conflicts))
     profile(root)
     p = target(root, ".nova/profile.json")
+    memory = target(root, MEMORY_PATH)
+    if memory.exists() and not memory.is_file():
+        raise Blocked("project memory must be a regular file")
     for rel, data in desired.items():
         dest = target(root, rel)
         if not dest.exists() or dest.read_bytes() != data:
             write(dest, data)
     if not p.exists():
         write(p, pretty(DEFAULTS))
+    if not memory.exists():
+        write(memory, pretty({"version": 1, "entries": []}))
     managed = {**previous, **{rel: digest(data) for rel, data in desired.items()}}
     write(manifest, pretty({"version": __version__, "files": managed}))
     return {"root": str(root), "managed": len(managed), "preserved": preserved,
@@ -148,6 +154,10 @@ def load_request(repo, path):
     for key, low, high in (("repairs", 0, 5), ("timeout", 1, 3600)):
         if type(d[key]) is not int or not low <= d[key] <= high:
             raise Blocked(f"invalid {key}")
+    try:
+        validate_budget(d["context_bytes"])
+    except ValueError as exc:
+        raise Blocked(str(exc)) from None
     return root, d
 
 
@@ -163,7 +173,8 @@ def submit(repo, path, preview=False, expected_route=None):
         raise Blocked("auto submission requires --expect-route from an approved preview")
     folder = start(root, d["requirement"], d["criteria"], d["checks"],
                    d["primary"], d["mode"], d["repairs"], d["timeout"],
-                   preferred=d["preferred"], expected_route=expected_route)
+                   preferred=d["preferred"], expected_route=expected_route,
+                   context_bytes=d["context_bytes"])
     print(f"Task folder: {folder}", flush=True)
     return execute(folder)
 

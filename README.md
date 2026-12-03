@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v0.3
+# NOVA Personal Harness — v0.4
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -97,3 +97,36 @@ nova submit --request /tmp/nova-request.json --expect-route claude:standard
 The expectation pins the selected provider and workflow, not the entire request; review the request and trusted checks before execution. The controller stores its decision in state.json. After building, a scope guard examines all staged changed paths; sensitive paths outside DEEP, or more than five changed files in FAST, block the run with a suggested stronger mode. The user must review the retained worktree and approve a new run. No automatic provider expansion or transfer of unverified edits. This is a conservative heuristic, not a complete security detector. No automatic model ranking, quota integration, arbitrary workflow graph execution, or MCTS/LinUCB yet.
 
 After updating NOVA run `nova sync` in each project, review generated changes and commit manually. The new native plan/build instructions understand auto routing. Optional MCP adds read-only nova_route.
+
+## Context engineering (v0.4)
+
+NOVA builds a fresh role-specific supplemental context pack from repository-local source and curated project memory before each agent call. Local lexical relevance scores prioritize file names and matching content; excerpts include line numbers. This is not semantic embeddings, a symbol index or a dependency graph. Agents can still inspect additional files through their native tools. The reviewer receives the exact diff separately, with curated memory but without extra source excerpts.
+
+```sh
+nova context "Implement product search"
+nova context "Implement product search" --budget 6000 --role builder
+nova context "Implement product search" --show-text
+nova handoff /path/to/task-folder
+```
+
+Context preview is local and read-only, with metadata by default. The optional text output can contain private source. Default supplemental context budget is 12,000 UTF-8 bytes, configurable 0..48,000 (0 disables it). This is not an exact tokenizer limit and does not bound the contract, diff, native instructions, tool results or whole model context window. Set `context_bytes` in .nova/profile.json for native requests, or pass `--context-bytes 0` / another value to direct nova run. A preview shows the configured budget. Existing profiles inherit the new default; set 0 if you do not want automatic excerpts.
+
+The scanner considers paths present in HEAD, ignores common secrets, generated/vendor directories, binary/large files, symlinks and obvious secret patterns, and bounds work to 240 files / 2 MB of successfully read source. It reads current workspace source for those paths. It cannot detect every secret or prompt injection; only run against trusted repositories authorized for the selected providers. Source data is explicitly marked untrusted. Native tools and exact review diffs are not filtered by this scanner.
+
+### Curated project memory
+
+`nova init` / `nova sync` creates .nova/memory/project.json if missing. The file is user-owned. Example:
+
+```json
+{"version":1,"entries":[{"id":"M-001","kind":"convention","text":"Search results use stable ordering.","source":"docs/search.md","status":"approved"}]}
+```
+
+Review and commit the entries; only approved entries from the committed memory file are retrieved. Drafts are not used. Do not store secrets. Memory is scoped to this repository and is not copied across projects. It does not update automatically. The learn skill proposes draft entries only.
+
+### Checkpoints and context handoff
+
+The controller stores checkpoint.json at creation, before each agent invocation and on state transitions; context-N-ROLE-AGENT.json stores selected paths, content hashes, memory IDs and byte counts (not the injected text). state.json remains authoritative. nova handoff exports a deterministic checkpoint with contract, plan, feedback, phase and next action. It is not a provider-native transcript export, session ID or actual native compaction hook. The latest call may have been interrupted; inspect evidence rather than assuming success.
+
+Resume uses fresh agent calls with the persisted contract, plan, feedback and retrieved context. Interrupted phases can be replayed; terminal blocked tasks still require human intervention. Switching provider roles in the middle of a run is not implemented. Checkpoints can be sensitive and remain local; share only with authorized recipients.
+
+After upgrading, run nova sync in your project, review and commit the generated files. Native session discovery, actual token savings and long-running provider behavior require live testing.
