@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v0.6
+# NOVA Personal Harness — v1.0
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -211,3 +211,51 @@ To apply a useful draft, review its evidence, edit as needed, copy it into .nova
 ### Metrics
 
 Metrics scan at most 1,000 entries in the local run directory, restrict aggregation to the exact repository root, include terminal verified/blocked outcomes, and group by primary agent, workflow and task category. They report task counts, repair rounds, agent call attempts, elapsed time, failure-task counts and explicit human outcomes. They do not collect token counts, API prices, native model identifiers or raw prompt/test output. Elapsed time is call wall time, not model compute time. Failed or interrupted process kills may leave incomplete durations; older runs have missing telemetry. Metrics are historical, not causal model-quality rankings; task mix, models and environments differ. They do not automatically change the router. Supply --runs-dir for an alternate local run root. No upload or external database is required.
+
+## Controlled self-evolution (v1.0)
+
+NOVA now runs opt-in configuration experiments using real existing coding workflows. It composes candidates from context byte budget, preferred agent (only if primary is auto), and workflow (unchanged or strengthened to deep). The baseline's primary setting, checks, verification policy, timeout and repair limits are not optimized away. Recurring observed failure counts inform candidate ordering, not root-cause diagnosis. The algorithms are bounded UCT tree search (MCTS-inspired finite discrete search), linear UCB with suite-level context features, and a deterministic grid comparator. Each candidate is evaluated on the full development split. A single winner is frozen before holdout evaluation; neither search consumes holdout rewards.
+
+**This is config-only evolution, not autonomous rewriting of source, skills, prompts, or arbitrary orchestration graphs.** It is local, explicitly human-initiated, and requires the official authenticated coding CLIs and a trusted test environment. It may consume substantial subscription usage or API cost. No exact token/cost budgets or global process deadline are implemented. The plan reports a hard maximum of 96 task runs (each task can invoke multiple agents/checks). Inspect per-call timeouts and repair limits. Use throwaway benchmark repositories with fake data, isolated processes and independent tests; worktrees are not OS isolation.
+
+### 1. Prepare an independent suite
+
+Run nova init and commit the target project's profile first. Create a JSON file outside repositories with a cases array. Each case requires:
+- id: unique label; split: dev or holdout (at least two distinct cases in each, 4..12 total)
+- repo: absolute or suite-relative path to a clean benchmark Git repository; commit: full HEAD hash
+- requirement and criteria: actual task and nonempty acceptance list
+- checks: user-approved argv arrays; verification: explicit criterion_checks mapping plus protected_paths naming existing independent tests (same policy format as v0.5)
+
+See docs/evolution-suite.example.json for the format. Replace every placeholder with real independent tasks, hashes and meaningful tests. Do not duplicate development cases in holdout, even with rewording. The runner detects exact duplicate normalized requirements for the same repo/commit, not semantic duplicates. Protect baseline tests and preferably use an independently maintained external test runner. Do not put holdout answers into model prompts. Holdout cases are separated by scheduling, not hidden from a person with access to the plan or filesystem. Keep suite, plans and runs private. All cases must use repositories authorized for both providers when cross-review is required.
+
+### 2. Preview and approve
+
+```sh
+nova evolve plan --repo /path/to/project --suite /path/to/suite.json \
+  --algorithm mcts --trials 2 --repetitions 2 > /tmp/nova-plan.json
+```
+
+Choose grid, mcts or linucb. Review the plan's candidates, tasks, provider access, tests, max_task_runs and approval SHA-256. A plan makes no model calls. With 2 dev and 2 holdout cases, 2 trials, and 2 repetitions this is 20 task runs. A one-repetition exploration cannot be promoted. Benchmark baseline checkout and project profile hashes must match the plan.
+
+```sh
+nova evolve run --plan /tmp/nova-plan.json --approve PLAN_SHA256 \
+  --output "$HOME/.nova/experiments/experiment-001"
+```
+
+Use a new output directory outside all repositories. Each evaluation executes the actual NOVA pipeline with a fresh worktree, pinned baseline and configured checks. Run artifacts, trial ledger, selection and report remain local. An interruption leaves partial artifacts; restart with a new output directory after inspection (no automatic resume). A missing agent or invalid baseline blocks rather than downgrading verification.
+
+### 3. Review and promote
+
+The report includes dev scores, holdout baseline and candidate counts, paired regressions, elapsed wall time, and eligibility. All candidate holdout runs must verify, no paired regression is permitted, and either quality improves or all runs pass with at least 10% lower total elapsed time. At least two repetitions are required. This is a conservative small-sample screening rule, not statistical proof. Inspect individual evidence, actual test adequacy and model/environment variability. The CLI prints the report approval SHA-256.
+
+```sh
+nova evolve promote --output "$HOME/.nova/experiments/experiment-001" --approve REPORT_SHA256
+```
+
+Promotion checks plan/report/trial hashes, completeness, matching holdout task states, verification evidence and current profile baseline. It writes only the three allowlisted knobs in the project profile, preserves other fields, and creates a rollback receipt. No auto commit, push, merge, deployment or policy changes. Review and commit manually. Profile applies to native JSON submissions; direct nova run still uses CLI options. Run a small manual canary on your actual project before broad use. Local hashes protect against accidental mismatches, not malicious tampering; use a trusted filesystem and one human process at a time. Do not repeatedly tune against the same holdout.
+
+```sh
+nova evolve rollback --output "$HOME/.nova/experiments/experiment-001" --approve ROLLBACK_SHA256
+```
+
+Rollback restores exact prior profile bytes only if the current profile matches the promoted version; otherwise inspect and restore manually. The report and receipt may contain private configuration. Live benchmark effectiveness, native provider sessions and production-grade security remain unvalidated.

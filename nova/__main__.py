@@ -11,6 +11,7 @@ from .routing import resolve
 from .context import DEFAULT_BUDGET, build_context, checkpoint
 from .native import root_for, profile
 from .learning import experience, proposals, feedback, metrics, read_json
+from .evolution import plan, experiment, promote, rollback
 
 
 def main():
@@ -32,6 +33,23 @@ def main():
     for name in ("resume", "status"):
         sub.add_parser(name).add_argument("folder", type=Path)
     sub.add_parser("doctor")
+    evolve = sub.add_parser("evolve", help="Controlled local harness experiments")
+    actions = evolve.add_subparsers(dest="evolution_action", required=True)
+    p = actions.add_parser("plan", help="Build a reviewable experiment plan without model calls")
+    p.add_argument("--repo", type=Path, default=Path.cwd())
+    p.add_argument("--suite", type=Path, required=True)
+    p.add_argument("--algorithm", choices=["mcts", "linucb", "grid"], default="mcts")
+    p.add_argument("--trials", type=int, default=3)
+    p.add_argument("--repetitions", type=int, default=2)
+    p.add_argument("--runs-dir", type=Path, default=Path.home()/".nova"/"runs")
+    p = actions.add_parser("run", help="Execute explicitly approved benchmark plan")
+    p.add_argument("--plan", type=Path, required=True)
+    p.add_argument("--approve", required=True)
+    p.add_argument("--output", type=Path, required=True)
+    for action in ("promote", "rollback"):
+        p = actions.add_parser(action)
+        p.add_argument("--output", type=Path, required=True)
+        p.add_argument("--approve", required=True)
     sub.add_parser("experience", help="Read metadata-only task experience").add_argument("folder", type=Path)
     sub.add_parser("learn", help="Generate draft lessons without changing memory").add_argument("folder", type=Path)
     human = sub.add_parser("feedback", help="Record explicit human feedback")
@@ -77,6 +95,17 @@ def main():
             "run", "resume", "submit", "init", "sync", "package", "feedback"
         ):
             raise Blocked("nested NOVA operation from a worker is prohibited")
+        if args.action == "evolve":
+            if args.evolution_action == "plan":
+                result = plan(args.repo, args.suite, args.algorithm, args.trials, args.repetitions, args.runs_dir)
+            elif args.evolution_action == "run":
+                result = experiment(read_json(args.plan), args.approve, args.output)
+            elif args.evolution_action == "promote":
+                result = promote(args.output, args.approve)
+            else:
+                result = rollback(args.output, args.approve)
+            print(json.dumps(result, ensure_ascii=True, indent=2))
+            return 0
         if args.action == "hook":
             try:
                 record_hook(args.agent)

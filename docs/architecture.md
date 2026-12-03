@@ -128,3 +128,22 @@ flowchart TD
 ```
 
 The learning loop is separate from the delivery gate. Structured observations and elapsed time do not expose raw logs in the experience summary. Local task state remains authoritative and historical. Learning emits draft templates, not inferred root causes. Human feedback is explicit and separate from verification. Only manually approved and committed memory enters subsequent context; no automatic change to skills, routing or governance. Metrics describe observed tasks, not causal model comparisons. Experimentation, automatic candidate generation and promotion remain future work.
+
+## v1.0 Controlled configuration evolution
+
+```mermaid
+flowchart TD
+ O[Local observed failure counts] --> C[Allowlisted configuration candidates]
+ P[Current profile + approved pinned benchmark suite] --> C
+ C --> S[Grid / bounded UCT / LinUCB]
+ S --> D[Development trials via actual NOVA pipeline]
+ D --> S
+ D --> W[Freeze single winner]
+ W --> H[Paired baseline / winner holdout trials]
+ H --> G[No regression + all candidate checks pass + measured improvement]
+ G -->|eligible and human approved| A[Profile-only promotion + backup receipt]
+ G -->|otherwise| R[Reject]
+ A --> B[Manual canary / Git review / rollback]
+```
+
+The search space is a closed composition of executable configuration knobs, not arbitrary code generation. UCT explores a tree of configuration prefixes without repeated candidates; LinUCB fits a shared regularized linear model using configuration and suite-context features. Both use actual dev outcomes with a small elapsed-time penalty. Holdout results never update search. The promotion gate requires complete matching evidence, at least two repeats, all candidate holdout tasks verified and no paired regression. It is a screening rule, not statistical significance. AHE-inspired failure observations guide candidate ordering; root-cause inference and autonomous skill/source rewriting are deferred. Separate experiment artifacts from normal task metrics. Governance remains human approval, protected checks, constrained changes and exact-byte rollback; local files and native CLI permissions are not a hostile-code security boundary.

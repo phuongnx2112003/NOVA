@@ -1,0 +1,128 @@
+{
+  "cases": [
+    {
+      "id": "dev-1",
+      "split": "dev",
+      "repo": "/replace/with/dev-1-repo",
+      "commit": "REPLACE_WITH_FULL_HEAD_SHA",
+      "requirement": "REPLACE with an independent coding task (dev-1)",
+      "criteria": [
+        "REPLACE with actual criterion"
+      ],
+      "checks": [
+        [
+          "python",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "tests/holdout",
+          "-v"
+        ]
+      ],
+      "verification": {
+        "protected_paths": [
+          "tests/holdout"
+        ],
+        "criterion_checks": {
+          "1": [
+            "check-1"
+          ]
+        }
+      }
+    },
+    {
+      "id": "dev-2",
+      "split": "dev",
+      "repo": "/replace/with/dev-2-repo",
+      "commit": "REPLACE_WITH_FULL_HEAD_SHA",
+      "requirement": "REPLACE with an independent coding task (dev-2)",
+      "criteria": [
+        "REPLACE with actual criterion"
+      ],
+      "checks": [
+        [
+          "python",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "tests/holdout",
+          "-v"
+        ]
+      ],
+      "verification": {
+        "protected_paths": [
+          "tests/holdout"
+        ],
+        "criterion_checks": {
+          "1": [
+            "check-1"
+          ]
+        }
+      }
+    },
+    {
+      "id": "holdout-1",
+      "split": "holdout",
+      "repo": "/replace/with/holdout-1-repo",
+      "commit": "REPLACE_WITH_FULL_HEAD_SHA",
+      "requirement": "REPLACE with an independent coding task (holdout-1)",
+      "criteria": [
+        "REPLACE with actual criterion"
+      ],
+      "checks": [
+        [
+          "python",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "tests/holdout",
+          "-v"
+        ]
+      ],
+      "verification": {
+        "protected_paths": [
+          "tests/holdout"
+        ],
+        "criterion_checks": {
+          "1": [
+            "check-1"
+          ]
+        }
+      }
+    },
+    {
+      "id": "holdout-2",
+      "split": "holdout",
+      "repo": "/replace/with/holdout-2-repo",
+      "commit": "REPLACE_WITH_FULL_HEAD_SHA",
+      "requirement": "REPLACE with an independent coding task (holdout-2)",
+      "criteria": [
+        "REPLACE with actual criterion"
+      ],
+      "checks": [
+        [
+          "python",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "tests/holdout",
+          "-v"
+        ]
+      ],
+      "verification": {
+        "protected_paths": [
+          "tests/holdout"
+        ],
+        "criterion_checks": {
+          "1": [
+            "check-1"
+          ]
+        }
+      }
+    }
+  ]
+}
