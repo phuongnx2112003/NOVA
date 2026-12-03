@@ -159,3 +159,22 @@ Native approval binds the resolved request, Git baseline and selected route. Can
 ## v1.3 Advanced context
 
 Filtered committed-path inventory → bounded source scan → Python AST / JS-TS heuristic / lexical fallback → symbol and local import index → hybrid relevance → bounded one-hop neighbor selection → progressively reduced line excerpts under the existing UTF-8 budget. Parser cache is bounded and process-local; changed content gets a new cache entry. Reviewer still receives no automatic source excerpts. Code graph edges are static import hints rather than a complete dependency or call graph. See docs/context.md.
+
+## v1.4 Multi-agent collaboration
+
+```mermaid
+flowchart TD
+ A[Approved shared contract + explicit worker DAG] --> B[Validate ownership / risks / checks / baseline]
+ B --> C[Topological scheduler]
+ C --> D[Claude worker worktree]
+ C --> E[Codex worker worktree]
+ D --> F[Validated incremental patches]
+ E --> F
+ F -->|ancestor patches only| C
+ F --> G[Deterministic Git patch integration]
+ G --> H[Standard runtime verification, no repair]
+ H -->|all checks + review pass| I[Verified candidate, human review]
+ H -->|failure| J[Blocked, retained artifacts]
+```
+
+Maximum eight worker nodes, at most two concurrently (one per provider). Each worker plans and builds on its own detached worktree at the approved baseline plus transitive ancestor patches. Only its incremental delta may be exported. Protected paths, ownership overlap, secret heuristics, nonregular/binary changes and unexpected scope block. Final capsule is a normal NOVA task initially blocked until all patches are applied; it enters verification without a new builder call and with zero repairs. Existing evidence gates and project protections remain in force. The final reviewer uses a fresh call, but is a provider that also contributed to the task. Do not interpret it as independent third-party certification. Collaboration reports and worktrees are retained, separate from ordinary run metrics; worker calls are not included in normal agent performance metrics. No distributed workers, automated task decomposition, OS sandbox or automatic conflict repair.

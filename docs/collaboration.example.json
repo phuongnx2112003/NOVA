@@ -1,0 +1,76 @@
+{
+  "requirement": "Implement a product list and its local data loader.",
+  "criteria": [
+    "The list renders data returned by the loader.",
+    "The empty list is handled."
+  ],
+  "workers": [
+    {
+      "id": "data",
+      "agent": "codex",
+      "requirement": "Implement a local loader following the shared function interface.",
+      "criteria": [
+        "The loader returns product records."
+      ],
+      "depends_on": [],
+      "owns": [
+        "src/data"
+      ]
+    },
+    {
+      "id": "style",
+      "agent": "claude",
+      "requirement": "Implement product list styles using the agreed CSS classes.",
+      "criteria": [
+        "The list styling is defined."
+      ],
+      "depends_on": [],
+      "owns": [
+        "src/styles"
+      ]
+    },
+    {
+      "id": "view",
+      "agent": "claude",
+      "requirement": "Implement the view consuming the loader and agreed CSS classes.",
+      "criteria": [
+        "The view displays products and an empty message."
+      ],
+      "depends_on": [
+        "data",
+        "style"
+      ],
+      "owns": [
+        "src/components"
+      ]
+    }
+  ],
+  "checks": [
+    [
+      "npm",
+      "run",
+      "test"
+    ],
+    [
+      "npm",
+      "run",
+      "build"
+    ]
+  ],
+  "verification": {
+    "protected_paths": [
+      "tests/acceptance"
+    ],
+    "criterion_checks": {
+      "1": [
+        "check-1",
+        "check-2"
+      ],
+      "2": [
+        "check-1"
+      ]
+    }
+  },
+  "parallelism": 2,
+  "reviewer": "codex"
+}

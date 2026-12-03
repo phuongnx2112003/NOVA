@@ -14,6 +14,7 @@ from .learning import experience, proposals, feedback, metrics, read_json
 from .evolution import plan, experiment, promote, rollback
 from .readiness import readiness
 from .dx import onboard, task, tasks, report, dashboard, PHASES
+from .collaboration import preview as collaboration_preview, collaborate
 
 
 def main():
@@ -35,6 +36,17 @@ def main():
     for name in ("resume", "status"):
         sub.add_parser(name).add_argument("folder", type=Path)
     sub.add_parser("doctor")
+    collab = sub.add_parser("collaborate", help="Approved multi-agent DAG execution")
+    actions = collab.add_subparsers(dest="collaboration_action", required=True)
+    for action in ("plan", "run"):
+        p = actions.add_parser(action)
+        p.add_argument("--repo", type=Path, default=Path.cwd())
+        p.add_argument("--spec", type=Path, required=True)
+        if action == "run":
+            p.add_argument("--approve", required=True)
+            p.add_argument("--output", type=Path)
+    p = actions.add_parser("status")
+    p.add_argument("folder", type=Path)
     p = sub.add_parser("onboard", help="Preview project setup and optional explicit installation")
     p.add_argument("--repo", type=Path, default=Path.cwd())
     p.add_argument("--apply", action="store_true")
@@ -134,6 +146,15 @@ def main():
             "run", "resume", "submit", "init", "sync", "package", "feedback", "onboard", "task"
         ):
             raise Blocked("nested NOVA operation from a worker is prohibited")
+        if args.action == "collaborate":
+            if args.collaboration_action == "plan":
+                result = collaboration_preview(args.repo,args.spec)
+            elif args.collaboration_action == "run":
+                result = collaborate(args.repo,args.spec,args.approve,args.output)
+            else:
+                result = read_json(args.folder/"report.json")
+            print(json.dumps(result, ensure_ascii=True, indent=2))
+            return 1 if args.collaboration_action == "run" and result["phase"] != "verified" else 0
         if args.action in ("onboard", "task", "tasks", "report", "dashboard"):
             if args.action == "onboard":
                 result = onboard(args.repo, args.apply,
