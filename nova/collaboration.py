@@ -12,6 +12,7 @@ import re
 import subprocess
 import time
 from .telemetry import call_event, finish_event, summarize, calls_from
+from . import governance as gov
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -114,6 +115,8 @@ def preview(repo, spec_path):
     requirement = words(data["requirement"], "requirement")
     criteria = criteria_list(data["criteria"])
     defaults = profile(root)
+    governance = gov.load(root)
+    gov.allow_operation(governance["policy"],"collaboration")
     # The parallel workflow does not yet implement DEEP independent planning.
     if defaults["mode"] not in ("auto", "fast", "standard") or classify(requirement, criteria)["recommended_mode"] == "deep":
         raise Blocked("DEEP or sensitive tasks require the existing single-task workflow")
@@ -135,6 +138,7 @@ def preview(repo, spec_path):
     config = policy({**project_policy, **request_policy, "protected_paths":
         project_policy.get("protected_paths", []) + request_policy.get("protected_paths", [])},
         len(criteria), len(checks))
+    config = gov.apply_verification(governance["policy"],config)
     if not config["criterion_checks"]:
         raise Blocked("collaboration requires explicit criterion_checks for every criterion")
     timeout = defaults["timeout"]
@@ -183,12 +187,19 @@ def preview(repo, spec_path):
         raise ValueError("collaboration requires both providers")
     if any(set(w["depends_on"]) - ids for w in normalized):
         raise ValueError("unknown dependency")
+    try:
+        gov.validate_collaboration(governance["policy"],normalized,parallelism,reviewer,checks,config,timeout,budget)
+        gov.validate_task(governance["policy"],{"primary":"claude" if reviewer=="codex" else "codex","mode":"standard"},
+                          checks,config,0,timeout,budget)
+    except ValueError as exc:
+        raise Blocked(str(exc)) from None
     batches = waves(normalized, parallelism)
     plan = {"version": 1, "harness_version": __version__, "repository": str(root), "base": base,
             "requirement": requirement, "criteria": criteria, "workers": normalized, "waves": batches,
             "parallelism": parallelism, "reviewer": reviewer, "checks": checks, "verification": config,
             "timeout": timeout, "context_bytes": budget,
             "agent_call_limit": 2*len(normalized)+1,
+            "governance_sha256": governance["sha256"],
             "provider_notice": "Both providers may receive project code. Approve data sharing and quota use."}
     return {"plan": plan, "approval": digest(plan),
             "missing_agents": [a for a,v in available_agents().items() if not v]}
@@ -259,6 +270,10 @@ def run_worker(worker, cwd, folder, plan, agent_call):
              "Approved contract: " + json.dumps(contract, ensure_ascii=True))
     telemetry = {"learning_calls":[]}
     def call(role, prompt):
+        live = gov.ensure_live(plan["repository"],plan["governance_sha256"])
+        gov.allow_operation(live,"collaboration")
+        gov.allow_agent(live,worker["agent"],role)
+        gov.audit(folder,plan["governance_sha256"],"agent_"+role,"allow")
         context_started = time.monotonic()
         pack = build_context(cwd, worker["requirement"], worker["criteria"], plan["context_bytes"], role)
         save(folder/(role+"-context.json"), {k:v for k,v in pack.items() if k!="text"})
@@ -316,6 +331,7 @@ def collaborate(repo, spec_path, approval, output=None, runs_dir=None, agent_cal
         raise Blocked("collaboration output must be outside source repository")
     output.mkdir(parents=True, exist_ok=False, mode=0o700)
     save(output/"plan.json", doc)
+    gov.audit(output,p["governance_sha256"],"collaboration_start","allow")
     began = time.monotonic()
     report = {"phase":"running", "output":str(output), "workers":{}, "completed_order":[],
               "integration_task":None, "approval":approval}
@@ -323,6 +339,8 @@ def collaborate(repo, spec_path, approval, output=None, runs_dir=None, agent_cal
     by_id = {w["id"]:w for w in p["workers"]}
     try:
         for batch in p["waves"]:
+            gov.ensure_live(root,p["governance_sha256"])
+            gov.audit(output,p["governance_sha256"],"worker_wave","allow")
             clean(root, p["base"])
             jobs = []
             # Serialize worktree creation; only agent executions run concurrently.
@@ -353,13 +371,15 @@ def collaborate(repo, spec_path, approval, output=None, runs_dir=None, agent_cal
                 raise Blocked("worker failure; inspect worktrees: "+", ".join(errors))
             report["completed_order"].extend(batch)
             save(output/"report.json",report)
+        gov.ensure_live(root,p["governance_sha256"])
         clean(root,p["base"])
         # Construct a normal NOVA capsule solely for the integrated candidate.
         # No repair rounds: an integration failure needs a new approved plan.
         primary = "claude" if p["reviewer"] == "codex" else "codex"
         folder = start(root,p["requirement"],p["criteria"],p["checks"],primary=primary,
                        mode="standard",repairs=0,timeout=p["timeout"],home=runs_dir,
-                       context_bytes=p["context_bytes"],verification=p["verification"])
+                       context_bytes=p["context_bytes"],verification=p["verification"],
+                       expected_governance=p["governance_sha256"])
         state = read_json(folder/"state.json")
         report["integration_task"] = str(folder)
         state.update(phase="blocked", reason="integration not yet ready")
@@ -377,11 +397,13 @@ def collaborate(repo, spec_path, approval, output=None, runs_dir=None, agent_cal
         clean(root,p["base"])
         state.update(phase="verifying",plan="Approved collaboration DAG; all worker patches integrated.",
                      reason="integration candidate awaits verification", collaboration=str(output))
+        state["governance_contract_sha256"] = gov.task_digest(state)
         save(folder/"state.json",state)
         save(folder/"checkpoint.json",checkpoint(state))
         report["phase"] = "verifying"
         save(output/"report.json",report)
         final = execute(folder,agent_call)
+        gov.audit(output,p["governance_sha256"],"integration_result","allow" if final["phase"]=="verified" else "deny")
         report.update(phase=final["phase"],verified_tree=final.get("verified_tree"),
                       integration_reason=final.get("reason"))
     except (Blocked,OSError,ValueError,subprocess.TimeoutExpired) as exc:

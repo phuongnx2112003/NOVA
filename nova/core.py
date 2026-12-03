@@ -18,6 +18,7 @@ from .context import DEFAULT_BUDGET, build_context, checkpoint, validate_budget
 from .verification import policy, preflight, evidence_contract
 from .learning import experience, record_round, round_observation
 from .telemetry import AgentAnswer, claude_result, codex_usage, call_event, finish_event
+from . import governance as gov
 
 
 class Blocked(RuntimeError):
@@ -145,7 +146,7 @@ def validate_checks(checks):
 
 def start(repo, requirement, criteria, checks, primary="claude", mode="standard",
           repairs=2, timeout=600, home=None, preferred="claude", expected_route=None,
-          context_bytes=DEFAULT_BUDGET, verification=None):
+          context_bytes=DEFAULT_BUDGET, verification=None, expected_governance=None):
     validate_checks(checks)
     try:
         validate_budget(context_bytes)
@@ -171,6 +172,14 @@ def start(repo, requirement, criteria, checks, primary="claude", mode="standard"
     if git(root, "status", "--porcelain"):
         raise Blocked("commit or stash your current changes before starting")
     base = git(root, "rev-parse", "HEAD")
+    try:
+        governance = gov.load(root)
+        if expected_governance is not None and governance["sha256"] != expected_governance:
+            raise gov.Denied("governance changed since approval")
+        verification = gov.validate_task(governance["policy"], routing, checks, verification,
+                                         repairs, timeout, context_bytes)
+    except ValueError as exc:
+        raise Blocked(str(exc)) from None
     task_id = uuid.uuid4().hex[:12]
     folder = Path(home or Path.home() / ".nova" / "runs").resolve() / task_id
     if folder.is_relative_to(root.resolve()):
@@ -184,7 +193,10 @@ def start(repo, requirement, criteria, checks, primary="claude", mode="standard"
                  primary=primary, mode=mode, max_repairs=repairs, timeout=timeout,
                  phase="planning", round=0, feedback="", events=[], routing=routing,
                  context_bytes=context_bytes, verification=verification,
-                 learning_calls=[], learning_rounds=[], learning_checks=[], harness_version=__version__)
+                 learning_calls=[], learning_rounds=[], learning_checks=[], harness_version=__version__,
+                 governance_sha256=governance["sha256"])
+    state["governance_contract_sha256"] = gov.task_digest(state)
+    state["governance_audit_head"] = gov.audit(folder, governance["sha256"], "task_created", "allow")
     save(folder / "state.json", state)
     save(folder / "checkpoint.json", checkpoint(state))
     return folder
@@ -222,6 +234,43 @@ def execute(folder, agent_call=invoke):
             raise Blocked("task branch changed")
         config = policy(state.get("verification"), len(state["criteria"]), len(state["checks"]))
         primary = state["primary"]
+        current = gov.load(state["repository"])
+        policy_hash = state.get("governance_sha256",current["sha256"])
+        if "governance_sha256" not in state and state["phase"] not in ("verified","blocked"):
+            raise Blocked("legacy unfinished task lacks governance approval; create a new task")
+        if "governance_sha256" in state:
+            if gov.task_digest(state) != state.get("governance_contract_sha256"):
+                raise Blocked("approved task contract changed")
+            rows = gov.audit_read(folder)
+            if not rows or rows[-1]["sha256"] != state.get("governance_audit_head"):
+                raise Blocked("audit head mismatch; inspect capsule")
+
+        def decision(verdict,event):
+            if "governance_sha256" in state:
+                rows = gov.audit_read(folder)
+                if not rows or rows[-1]["sha256"] != state["governance_audit_head"]:
+                    raise Blocked("audit head changed during execution")
+                state["governance_audit_head"]=gov.audit(folder,policy_hash,event,verdict)
+                save(state_path,state)
+
+        def gate(event,agent=None,role=None):
+            try:
+                p = gov.ensure_live(state["repository"],policy_hash)
+                gov.validate_task(p,{"primary":primary,"mode":state["mode"]},state["checks"],
+                    config,state["max_repairs"],state["timeout"],state["context_bytes"])
+                if gov.task_digest(state) != state["governance_contract_sha256"]:
+                    raise gov.Denied("approved task contract changed")
+                if agent is not None:
+                    gov.allow_agent(p,agent,role)
+                    if len(state.get("learning_calls",[])) >= p["max_agent_calls"] or (state.get("collaboration") and len(state.get("learning_calls",[]))>=1):
+                        raise gov.Denied("agent attempt budget exhausted")
+                if event=="check" and len(state.get("learning_checks",[]))>=p["max_check_calls"]:
+                    raise gov.Denied("check attempt budget exhausted")
+            except ValueError as exc:
+                decision("deny",event)
+                raise Blocked(str(exc)) from None
+            decision("allow",event)
+
         secondary = "codex" if primary == "claude" else "claude"
         contract = json.dumps({"requirement": state["requirement"],
                                "criteria": state["criteria"]}, ensure_ascii=False)
@@ -239,6 +288,7 @@ def execute(folder, agent_call=invoke):
                 save(folder / "experience.json", experience(state))
 
         def call(agent, role, prompt):
+            gate("agent_"+role,agent,role)
             # Fresh context per role and round; never import opaque provider history.
             context_started = time.monotonic()
             pack = build_context(cwd, state["requirement"], state["criteria"],
@@ -281,6 +331,7 @@ def execute(folder, agent_call=invoke):
                 save(state_path, state)
 
         def timed_check(key, argv, input_text=None):
+            gate("check")
             rows = state.setdefault("learning_checks", [])
             for old in rows:
                 if old["status"] == "running":
@@ -307,6 +358,8 @@ def execute(folder, agent_call=invoke):
 
         if state["phase"] == "verified":
             try:
+                if "governance_sha256" in state:
+                    gate("revalidate")
                 if snapshot(state) != state["verified_tree"]:
                     raise Blocked("verified workspace changed; start a new task")
                 if "evidence_hashes" in state or state.get("harness_version") == __version__:
@@ -319,9 +372,12 @@ def execute(folder, agent_call=invoke):
             return state
         if state["phase"] == "blocked":
             return state
+        if state.get("collaboration") and state["phase"] != "verifying":
+            raise Blocked("collaboration capsule is verification-only")
         if state["phase"] != "planning" and not isinstance(state.get("plan"), str):
             raise Blocked("missing persisted plan; inspect state manually")
         try:
+            gate("execute")
             if state["phase"] == "planning":
                 before = snapshot(state)
                 plan = call(primary, "planner", "Inspect code and propose a minimal plan. Do not edit files.")
@@ -405,6 +461,7 @@ def execute(folder, agent_call=invoke):
                         and all(e["exit_code"] == 0 for e in evidence)):
                     hashes = {name: hashlib.sha256((folder/(name + ".json")).read_bytes()).hexdigest()
                               for name in ("security", "evidence", "review", "verification")}
+                    gate("delivery")
                     update("verified", verified_tree=tree, evidence_hashes=hashes,
                            reason="checks and review passed; human review required before merge")
                     return state

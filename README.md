@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v1.5
+# NOVA Personal Harness — v1.6
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -281,3 +281,7 @@ See [collaboration guide](docs/collaboration.md). `nova collaborate plan` valida
 See [observability guide](docs/observability.md). Native structured CLI output is normalized into metadata-only per-call token counts, provider cost estimates, context size and timing. `nova trace`, `nova observe`, and `nova compare-traces` expose historical measurements with explicit coverage. Worker telemetry is retained in collaboration artifacts; evolution trial reports include observed usage. `nova observe --max-observed-tokens N` is a post-run local audit, not a live spending limit. No raw provider event stream, exact invoice or remaining subscription quota is collected. Authenticated live adapter verification remains required.
 
 Use `nova observe --html PATH` for a local offline usage report; output is exclusive and outside the project checkout.
+
+## v1.6 Advanced governance
+
+See [governance guide](docs/governance.md). Optional `.nova/governance.json` provides controller-enforced restrictions for providers, roles, workflows, protected paths, check argv and resource counts. Policy digests bind previews and active runs; local audit chains record decisions. Evolution can require distinct dev/holdout repositories. The native sandbox permissions remain unchanged; `require_os_isolation: true` fails closed because no verified OS isolation backend is implemented. Audit hashes are not signatures. Review the limits before adopting.

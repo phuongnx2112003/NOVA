@@ -20,6 +20,7 @@ from .learning import metrics, read_json
 from .routing import classify, resolve
 from .verification import policy
 from .search import TreeSearch, LinearUCB
+from . import governance as gov
 
 KNOBS = ("context_bytes", "preferred", "mode")
 MAX_TASK_RUNS = 96
@@ -113,6 +114,29 @@ def candidates(base, failures):
     return sorted(items, key=lambda c: (-priority(c), digest(c)))
 
 
+def governed_candidates(base, failures, cases, project_policy):
+    """Only search configurations permitted for every approved benchmark case."""
+    def permitted(config):
+        for case in cases:
+            case_policy = gov.load(case["repo"])["policy"]
+            gov.allow_operation(case_policy,"evolution")
+            route = resolve(case["requirement"],case["criteria"],config["primary"],
+                            config["mode"],config["preferred"],
+                            availability={"claude":True,"codex":True})
+            for p in (project_policy,case_policy):
+                gov.validate_task(p,route,case["checks"],case["verification"],
+                                  config["repairs"],config["timeout"],config["context_bytes"])
+    permitted(base)
+    result=[]
+    for candidate in candidates(base,failures):
+        try:
+            permitted(candidate)
+        except gov.Denied:
+            continue
+        result.append(candidate)
+    return result
+
+
 def plan(repo, suite, algorithm="mcts", trials=3, repetitions=2, runs_dir=None):
     root = root_for(repo)
     _, raw = profile_bytes(root)
@@ -128,8 +152,12 @@ def plan(repo, suite, algorithm="mcts", trials=3, repetitions=2, runs_dir=None):
         raise ValueError("invalid profile resource limits")
     base = {k:p[k] for k in (*KNOBS, "primary", "repairs", "timeout")}
     cases = load_suite(suite)
+    governance = gov.load(root)
+    case_policies = {c["repo"]:gov.load(c["repo"])["sha256"] for c in cases}
+    for c in cases:
+        c["verification"] = gov.apply_verification(governance["policy"],gov.apply_verification(gov.load(c["repo"])["policy"],c["verification"]))
     observations = metrics(root, runs_dir or Path.home()/".nova"/"runs")
-    pool = candidates(base, observations["failure_task_counts"])
+    pool = governed_candidates(base, observations["failure_task_counts"],cases,governance["policy"])
     if not pool:
         raise Blocked("no alternatives within the approved configuration space")
     trials = min(trials, len(pool))
@@ -137,7 +165,9 @@ def plan(repo, suite, algorithm="mcts", trials=3, repetitions=2, runs_dir=None):
                          + 2*sum(c["split"] == "holdout" for c in cases))
     if count > MAX_TASK_RUNS:
         raise ValueError("experiment exceeds 96 task runs; reduce trials/repetitions/cases")
+    gov.validate_experiment(governance["policy"],cases,count)
     value = {"version": 1, "harness_version": __version__, "project": str(root),
+             "governance_sha256":governance["sha256"],"case_policies":case_policies,
              "profile_sha256": bytes_digest(raw), "baseline": base, "candidates": pool,
              "cases": cases, "algorithm": algorithm, "trials": trials, "repetitions": repetitions,
              "max_task_runs": count, "failure_task_counts": observations["failure_task_counts"],
@@ -201,6 +231,9 @@ def gate(baseline, candidate, repetitions):
 def validate_plan(p):
     if p["harness_version"] != __version__ or p["version"] != 1:
         raise Blocked("plan was created by a different NOVA version")
+    gov.validate_experiment(gov.ensure_live(p["project"],p["governance_sha256"]),p["cases"],p["max_task_runs"])
+    for c in p["cases"]:
+        gov.ensure_live(c["repo"],p["case_policies"][c["repo"]])
     _, raw = profile_bytes(p["project"])
     if bytes_digest(raw) != p["profile_sha256"]:
         raise Blocked("project profile changed since plan")
@@ -208,7 +241,7 @@ def validate_plan(p):
     live = profile(Path(p["project"]))
     if base != {k: live[k] for k in (*KNOBS, "primary", "repairs", "timeout")}:
         raise Blocked("baseline mismatch")
-    if p["candidates"] != candidates(base, p["failure_task_counts"]):
+    if p["candidates"] != governed_candidates(base,p["failure_task_counts"],p["cases"],gov.load(p["project"])["policy"]):
         raise Blocked("candidate registry mismatch")
     if not 1 <= p["trials"] <= min(8,len(p["candidates"])) or not 1 <= p["repetitions"] <= 3:
         raise Blocked("invalid experiment budget")
@@ -244,6 +277,7 @@ def experiment(document, approval, output, runner=actual_trial):
                     raise Blocked("benchmark configuration unavailable or prohibited for " + case["id"])
     output.mkdir(parents=True, exist_ok=False)
     save(output/"plan.json", document)
+    gov.audit(output,p["governance_sha256"],"experiment_start","allow")
     rows = []
     def evaluate(config, label, split):
         result = []
@@ -253,6 +287,11 @@ def experiment(document, approval, output, runner=actual_trial):
             for repeat in range(p["repetitions"]):
                 if len(rows) >= p["max_task_runs"]:
                     raise Blocked("task run budget exhausted")
+                gov.ensure_live(p["project"],p["governance_sha256"])
+                gov.ensure_live(case["repo"],p["case_policies"][case["repo"]])
+                route = resolve(case["requirement"],case["criteria"],config["primary"],config["mode"],config["preferred"])
+                gov.validate_task(gov.load(p["project"])["policy"],route,case["checks"],case["verification"],config["repairs"],config["timeout"],config["context_bytes"])
+                gov.audit(output,p["governance_sha256"],"benchmark_trial","allow")
                 r = runner(case, config, output/"runs")
                 if type(r.get("verified")) is not bool or type(r.get("seconds")) not in (float, int) or not 0 <= r["seconds"] < float("inf"):
                     raise Blocked("invalid trial observation")
@@ -283,6 +322,7 @@ def experiment(document, approval, output, runner=actual_trial):
               "candidate": pool[winner["index"]], "dev_scores": scores, "baseline_dev": summary(base_dev),
               "gate": gate(base_holdout, win_holdout, p["repetitions"]),
               "trials_sha256": digest(rows), "runs": len(rows)}
+    result["governance_audit_head"] = gov.audit(output,p["governance_sha256"],"experiment_complete","allow")
     save(output/"report.json", result)
     return {"report": result, "approval": digest(result)}
 
@@ -349,6 +389,11 @@ def promote(output, approval):
             for name in ("security", "evidence", "review", "verification"):
                 if bytes_digest((folder/(name + ".json")).read_bytes()) != state["evidence_hashes"][name]:
                     raise Blocked("holdout evidence changed")
+    audit_rows = gov.audit_read(output)
+    if not audit_rows or audit_rows[-1]["sha256"] != report.get("governance_audit_head"):
+        raise Blocked("experiment audit head mismatch")
+    gov.ensure_live(p["project"],p["governance_sha256"])
+    gov.audit(output,p["governance_sha256"],"promotion_authorized","allow")
     path, raw = profile_bytes(p["project"])
     updated = json.loads(raw)
     updated.update({k:candidate[k] for k in KNOBS})
@@ -375,5 +420,6 @@ def rollback(output, approval):
     previous = base64.b64decode(receipt["before"], validate=True)
     if bytes_digest(previous) != receipt["before_sha256"] or bytes_digest(raw) != receipt["after_sha256"]:
         raise Blocked("profile changed since promotion; restore manually after review")
+    gov.audit(Path(output),gov.load(receipt["project"])["sha256"],"rollback_authorized","allow")
     write(path, previous)
     return {"rolled_back": True, "profile": str(path), "note": "Review and commit manually."}
