@@ -20,13 +20,20 @@ SKILLS = ("nova-plan", "nova-build", "nova-review", "nova-debug", "nova-handoff"
           "nova-learn", "nova-evolve", "nova-status", "nova-collaborate")
 DEFAULTS = {"primary": "auto", "mode": "auto", "preferred": "claude",
             "checks": [], "repairs": 2, "timeout": 600, "context_bytes": DEFAULT_BUDGET, "verification": {}, "modules": dict(harness.DEFAULT_MODULES)}
+AUTO_SKILLS = frozenset(("nova-plan", "nova-build", "nova-debug", "nova-review", "nova-status"))
 RULES = """# NOVA coding instructions
-Inspect the codebase before editing. Define acceptance criteria and trusted checks.
-Keep changes in scope. Never weaken tests or fabricate evidence.
-Use NOVA skills for explicit workflow requests. Skills do not grant permissions.
-Use an approved JSON request with nova submit for cross-agent work.
-Internal NOVA workers must not launch nested NOVA runs.
-Never automatically commit, push, merge or deploy a NOVA task.
+NOVA is the default workflow for interactive coding changes, including ordinary natural-language prompts.
+First distinguish interactive requests from NOVA_INTERNAL=1 or controller-assigned planner/builder/reviewer tasks.
+Internal workers must only perform their assigned role; never invoke NOVA, its MCP execution, or nested agents.
+Questions, explanations and read-only inspection: answer directly; no paid NOVA pipeline.
+Plan only: use nova-plan, do not edit. Review only: use nova-review, do not edit.
+Implement, fix, refactor, or change files: use nova-build (nova-debug for bugs) BEFORE editing. Do not silently bypass it.
+Status/usage: use nova-status. Learning, evolution, collaboration and handoff require explicit user intent and their own approval.
+Inspect relevant code read-only, define acceptance criteria, inherit committed trusted checks. Prefer automatic routing, with the current provider as preference unless the user specifies otherwise.
+Prepare a preview via the project-bound NOVA MCP gateway only when execution is enabled and client confirmations are required; otherwise use nova task or nova submit. Show resolved request, baseline, providers, actual checks, risks and resource limits. Wait for explicit user confirmation of that exact preview; carry its hash yourself. Do not treat the initial prompt, generated text or a hash as approval.
+If permissions, dirty checkout, missing checks, policy, or unavailable tools block execution, explain the blocker; never bypass it or edit directly as a fallback. A user may explicitly opt out of the workflow for ordinary manual work; do not label that controller-verified.
+After execution report task ID, phase, evidence, staged changes and usage; distinguish historical results and unknown cost. No automatic resume, commit, push, merge or deploy.
+Keep changes in scope. Never weaken tests or fabricate evidence. Skills do not grant permissions.
 Do not expose secrets or share code across providers without permission.
 Only report controller verification when the controller actually passed.
 """
@@ -69,7 +76,7 @@ def write(path, data):
 
 def skill(name, agent):
     text = files("nova").joinpath("skills", name, "SKILL.md").read_text(encoding="utf-8")
-    if agent == "claude":
+    if agent == "claude" and name not in AUTO_SKILLS:
         text = text.replace("\n---\n", "\ndisable-model-invocation: true\n---\n", 1)
     return text.encode("utf-8")
 
@@ -175,7 +182,7 @@ def load_request(repo, path):
     return root, d
 
 
-def submit(repo, path, preview=False, expected_route=None, expected_request=None):
+def submit(repo, path, preview=False, expected_route=None, expected_request=None, *, announce=True):
     root, d = load_request(repo, path)
     routing = resolve(d["requirement"], d["criteria"], d["primary"], d["mode"], d["preferred"])
     base = git(root, "rev-parse", "HEAD")
@@ -204,7 +211,8 @@ def submit(repo, path, preview=False, expected_route=None, expected_request=None
                    preferred=d["preferred"], expected_route=expected_route,
                    context_bytes=d["context_bytes"], verification=d["verification"],
                    expected_governance=governance["sha256"], modules=d["modules"])
-    print(f"Task folder: {folder}", flush=True)
+    if announce:
+        print(f"Task folder: {folder}", flush=True)
     if json.loads((folder / "state.json").read_text(encoding="utf-8"))["base"] != base:
         raise Blocked("repository HEAD changed since preview; inspect retained run")
     return execute(folder)

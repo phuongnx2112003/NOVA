@@ -14,6 +14,7 @@ from .learning import experience, proposals, feedback, metrics, read_json
 from .evolution import plan, experiment, promote, rollback
 from . import modules as harness
 from .readiness import readiness
+from .launcher import launchers
 from .dx import onboard, task, tasks, report, dashboard, PHASES
 from .collaboration import preview as collaboration_preview, collaborate
 from .telemetry import trace, project_usage, compare_traces, budget_check, export_html
@@ -166,12 +167,20 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     for name in ("hook", "hook-config"):
         sub.add_parser(name).add_argument("--agent", choices=["claude", "codex"], required=True)
+    p = sub.add_parser("launcher", help="Preview or install user-local POSIX launchers for this virtual environment")
+    p.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     try:
-        if os.environ.get("NOVA_INTERNAL") == "1" and args.action in (
-            "run", "resume", "submit", "init", "sync", "package", "feedback", "onboard", "task"
+        if os.environ.get("NOVA_INTERNAL") == "1" and (
+            args.action in ("run", "resume", "submit", "init", "sync", "package", "feedback",
+                            "onboard", "task", "launcher")
+            or (args.action == "evolve" and args.evolution_action in ("run", "promote", "rollback"))
+            or (args.action == "collaborate" and args.collaboration_action == "run")
         ):
             raise Blocked("nested NOVA operation from a worker is prohibited")
+        if args.action == "launcher":
+            print(json.dumps(launchers(args.apply), indent=2))
+            return 0
         if args.action == "governance":
             result = ({**gov.load(root_for(args.repo)),"constitution":list(gov.CONSTITUTION),
                        "os_isolation_available":False} if args.governance_action=="show"
