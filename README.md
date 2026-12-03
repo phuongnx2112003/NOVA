@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v2.0.2
+# NOVA Personal Harness — v2.0.3
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -297,3 +297,7 @@ A WSL live smoke test with Claude Code 2.1.334 revealed that the positional prom
 ## v2.0.2 — Native Agent Experience
 
 See [native experience](docs/native-experience.md) for ordinary prompt activation, conversational approval, user-local launchers and the optional project-bound MCP gateway. Existing managed projects need `nova sync` and a reviewed Git commit. Unmanaged instructions are preserved and must be integrated manually. Native instructions and client permissions are not an OS sandbox; live acceptance on both clients remains required.
+
+## v2.0.3 — Native reliability
+
+Dirty native previews report a blocker and issue no approval hash. Task/submit/report return observed usage coverage, verification linkage and review kind. `nova task --verification PATH` accepts an explicit reviewed mapping. `nova deliver TASK_ID` previews a separately approved exact verified tree transfer to the clean unchanged source checkout; `--approve` stages only (no commit/merge/push). FAST remains same-provider review, never an automatic quota fallback. See [delivery and native reliability](docs/delivery.md).

@@ -11,7 +11,6 @@ from .core import Blocked, git
 from .native import root_for, target, profile, pretty, submit
 from .dx import report, tasks
 from .learning import safe_id
-from .telemetry import trace
 
 PREVIEW_TTL = 900
 
@@ -115,10 +114,7 @@ class Gateway:
 
     def task_report(self, repository, task_id):
         self.scope(repository)
-        result = report(self.root, self.runs, task_id)
-        folder = self.runs / safe_id(task_id)
-        observed = trace(folder)
-        return {**result, "usage": observed["summary"], "complete_records": observed["complete_records"]}
+        return report(self.root, self.runs, task_id)
 
     def history(self, repository, limit=10):
         self.scope(repository)
