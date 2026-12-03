@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v0.5
+# NOVA Personal Harness — v0.6
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -181,3 +181,33 @@ Use a trusted local application server command with an unused loopback port, run
 Supported operations: click, fill, visible, text (exact normalized text), no_overflow, image_alt (attribute presence only). Each scenario needs at least one assertion. The runner launches a fresh browser and local server, rejects occupied ports, blocks ordinary browser requests to other origins and can fulfill same-origin paths using static JSON responses. It captures a screenshot and server log in a unique run artifact directory; failures block verification or enter the bounded repair loop. Mock requests are not required to occur, and no automatic visual similarity score or WCAG certification is claimed. This is lightweight scenario mocking, not a full Digital Twin Universe.
 
 Use isolated test environments and fake data. Browser routing is not OS/network isolation (server processes, redirects, WebSockets and descendants may require additional controls). Server shutdown is best effort; outer timeout can interrupt cleanup. Do not run against production or use real credentials. Screenshots/logs remain local and may contain private data. Dependency scanning and full accessibility/visual evaluation can be added as explicitly trusted check commands; NOVA does not bundle scanners. Browser/CLI integration and test adequacy must be validated in the actual project.
+
+## Knowledge and learning (v0.6)
+
+The controller records agent attempts, role, round, elapsed wall-clock milliseconds, completion/failed/interrupted status, supplemental context bytes, and per-round check/review outcomes. Before the reviewer runs, the check outcome is persisted as PENDING; the actual verdict replaces it after review. Replayed rounds replace earlier observations of that round; attempts are counted individually. Terminal state transitions generate experience.json, a metadata-only historical summary, separate from the existing private task artifacts.
+
+```sh
+nova experience ~/.nova/runs/TASK_ID
+nova learn ~/.nova/runs/TASK_ID
+nova metrics --repo .
+```
+
+Learning maps observed failure categories to conservative draft lessons. It is deterministic and does not call a model. A failed test is a symptom, not a confirmed root cause. Inspect supporting task evidence and validate proposed lessons before adopting them. The learn command only prints JSON and never writes project memory or Skills. Historical runs without v0.6 telemetry have incomplete observations; they are labeled accordingly.
+
+### Explicit human feedback
+
+From your own terminal, after inspecting a terminal task:
+
+```sh
+nova feedback ~/.nova/runs/TASK_ID --outcome accepted --rating 4
+nova feedback ~/.nova/runs/TASK_ID --outcome needs_changes --rating 2 --preference "Prefer small functions"
+nova learn ~/.nova/runs/TASK_ID
+```
+
+Examples are alternatives; feedback replaces the previous feedback record for that run. Outcome is accepted, rejected or needs_changes; rating (1..5) and preference are optional. Feedback does not modify the verified/blocked state, and acceptance does not merge code. Internal NOVA workers are barred from recording feedback via the CLI; this guard is advisory against accidental recursion, not an OS security boundary. Preference text is private local data; avoid secrets and personal details. The learn command can emit a preference draft based on explicitly recorded feedback.
+
+To apply a useful draft, review its evidence, edit as needed, copy it into .nova/memory/project.json entries, change status to approved and commit it yourself. The context engine recognizes the new project-scoped preference kind alongside architecture, convention, business and decision. Uncommitted or draft memory is not injected. No global knowledge transfer, automatic skill updates or automatic approval.
+
+### Metrics
+
+Metrics scan at most 1,000 entries in the local run directory, restrict aggregation to the exact repository root, include terminal verified/blocked outcomes, and group by primary agent, workflow and task category. They report task counts, repair rounds, agent call attempts, elapsed time, failure-task counts and explicit human outcomes. They do not collect token counts, API prices, native model identifiers or raw prompt/test output. Elapsed time is call wall time, not model compute time. Failed or interrupted process kills may leave incomplete durations; older runs have missing telemetry. Metrics are historical, not causal model-quality rankings; task mix, models and environments differ. They do not automatically change the router. Supply --runs-dir for an alternate local run root. No upload or external database is required.

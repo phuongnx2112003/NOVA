@@ -127,7 +127,7 @@ def read_memory(root, paths=None):
             if any(not isinstance(item.get(k), str) or not item[k].strip()
                    for k in ("id", "kind", "text", "source")):
                 continue
-            if item["kind"] not in ("architecture", "convention", "business", "decision"):
+            if item["kind"] not in ("architecture", "convention", "business", "decision", "preference"):
                 continue
             if SECRET_TEXT.search(item["text"]) or SECRET_TEXT.search(item["source"]):
                 continue

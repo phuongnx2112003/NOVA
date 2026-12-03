@@ -110,3 +110,21 @@ flowchart TD
 ```
 
 Verification policy is resolved before execution and persisted in task state. Default protected paths cannot be removed via request. Browser config is optional, user-approved, and executed from the task worktree; screenshot artifacts are for manual visual review. The security gate and context filtering are heuristics, not an OS sandbox. Criterion links are optional for backward compatibility. Unlinked criteria are labeled rather than presented as deterministic coverage. Full holdout isolation, visual scoring, dependency scanning integration, comprehensive accessibility and multi-service twins remain future work.
+
+## v0.6 Knowledge and learning
+
+```mermaid
+flowchart TD
+ E[Execution and verification] --> O[Structured attempt and round observations]
+ O --> S[Local task state and experience summary]
+ S --> F[Failure classification]
+ H[Explicit human feedback] --> D[Draft lessons and preferences]
+ F --> D
+ D --> V[Human validates against evidence]
+ V --> M[Approved committed project memory]
+ M --> C[Existing context engine]
+ S --> P[Project-scoped aggregate metrics]
+ P --> X[Future evolution experiments]
+```
+
+The learning loop is separate from the delivery gate. Structured observations and elapsed time do not expose raw logs in the experience summary. Local task state remains authoritative and historical. Learning emits draft templates, not inferred root causes. Human feedback is explicit and separate from verification. Only manually approved and committed memory enters subsequent context; no automatic change to skills, routing or governance. Metrics describe observed tasks, not causal model comparisons. Experimentation, automatic candidate generation and promotion remain future work.

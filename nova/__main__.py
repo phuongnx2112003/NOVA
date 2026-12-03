@@ -10,6 +10,7 @@ from .native import install, submit, package, record_hook, hook_config
 from .routing import resolve
 from .context import DEFAULT_BUDGET, build_context, checkpoint
 from .native import root_for, profile
+from .learning import experience, proposals, feedback, metrics, read_json
 
 
 def main():
@@ -31,6 +32,16 @@ def main():
     for name in ("resume", "status"):
         sub.add_parser(name).add_argument("folder", type=Path)
     sub.add_parser("doctor")
+    sub.add_parser("experience", help="Read metadata-only task experience").add_argument("folder", type=Path)
+    sub.add_parser("learn", help="Generate draft lessons without changing memory").add_argument("folder", type=Path)
+    human = sub.add_parser("feedback", help="Record explicit human feedback")
+    human.add_argument("folder", type=Path)
+    human.add_argument("--outcome", choices=["accepted", "rejected", "needs_changes"], required=True)
+    human.add_argument("--rating", type=int)
+    human.add_argument("--preference", help="Optional project preference; do not include secrets")
+    stats = sub.add_parser("metrics", help="Aggregate local task outcomes for one repository")
+    stats.add_argument("--repo", type=Path, default=Path.cwd())
+    stats.add_argument("--runs-dir", type=Path, default=Path.home() / ".nova" / "runs")
     sub.add_parser("evidence", help="Read historical verification evidence").add_argument("folder", type=Path)
     context = sub.add_parser("context", help="Inspect bounded local context without calling agents")
     context.add_argument("requirement")
@@ -63,7 +74,7 @@ def main():
     args = parser.parse_args()
     try:
         if os.environ.get("NOVA_INTERNAL") == "1" and args.action in (
-            "run", "resume", "submit", "init", "sync", "package"
+            "run", "resume", "submit", "init", "sync", "package", "feedback"
         ):
             raise Blocked("nested NOVA operation from a worker is prohibited")
         if args.action == "hook":
@@ -88,6 +99,17 @@ def main():
             if not args.show_text:
                 pack.pop("text")
             print(json.dumps(pack, ensure_ascii=True, indent=2))
+            return 0
+        if args.action in ("experience", "learn", "feedback", "metrics"):
+            if args.action == "experience":
+                result = experience(read_json(args.folder / "state.json"))
+            elif args.action == "learn":
+                result = proposals(args.folder)
+            elif args.action == "feedback":
+                result = feedback(args.folder, args.outcome, args.rating, args.preference)
+            else:
+                result = metrics(root_for(args.repo), args.runs_dir)
+            print(json.dumps(result, ensure_ascii=True, indent=2))
             return 0
         if args.action == "evidence":
             result = {}
