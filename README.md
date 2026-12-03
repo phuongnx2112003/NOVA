@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v1.1
+# NOVA Personal Harness — v1.2
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -263,3 +263,7 @@ Rollback restores exact prior profile bytes only if the current profile matches 
 ## v1.1 readiness and breaking approval change
 
 See [readiness and audit](docs/readiness.md). All `nova submit` executions now require `--expect-request` from the approved preview, in addition to `--expect-route` for auto routing. Old examples above are superseded. `nova readiness` probes versions without model calls. `nova resume` rechecks canonical evidence hashes for newly verified runs. Old v1.0 experiment plans cannot be promoted by v1.1; create a fresh plan. Production readiness is NOT certified: live authenticated testing remains an explicit local acceptance step.
+
+## v1.2 Developer experience
+
+See [quickstart](docs/quickstart.md) for `nova onboard`, `nova task`, `nova tasks`, `nova report` and `nova dashboard`. These are local wrappers over the v1.1 controller, not a new agent runtime. Preview first, approve exact request SHA, and review verified changes before merging. Dashboard is a static HTML snapshot, not a live server. Live authenticated agent tests remain opt-in.

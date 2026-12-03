@@ -151,3 +151,7 @@ The search space is a closed composition of executable configuration knobs, not 
 ## v1.1 Audit hardening
 
 Native approval binds the resolved request, Git baseline and selected route. Canonical evidence reports are invalidated on replay and hashed on verification; resume and promotion recheck hashes. POSIX timeouts/interruption terminate the ordinary process group. Unknown phases and mismatched workspaces fail closed. These controls mitigate accidental misuse; local files, agent tools and subprocesses remain trusted and OS/network isolation is not provided. See readiness.md for limitations and verification procedure.
+
+## v1.2 Developer experience
+
+`onboard` → project profile and native installer; `task` → temporary request → existing native preview/approval/submit; `tasks`/`report` → project-scoped capsule metadata; `dashboard` → escaped offline HTML snapshot. No new execution authority, automatic test approval, web service or background worker. All runtime gates remain in the existing controller.
