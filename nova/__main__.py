@@ -8,7 +8,7 @@ from .core import Blocked, start, execute
 from . import __version__
 from .native import install, submit, package, record_hook, hook_config
 from .routing import resolve
-from .context import DEFAULT_BUDGET, build_context, checkpoint
+from .context import DEFAULT_BUDGET, build_context, checkpoint, symbols, impact
 from .native import root_for, profile
 from .learning import experience, proposals, feedback, metrics, read_json
 from .evolution import plan, experiment, promote, rollback
@@ -92,6 +92,13 @@ def main():
     stats.add_argument("--repo", type=Path, default=Path.cwd())
     stats.add_argument("--runs-dir", type=Path, default=Path.home() / ".nova" / "runs")
     sub.add_parser("evidence", help="Read historical verification evidence").add_argument("folder", type=Path)
+    p = sub.add_parser("symbols", help="Search bounded structural source symbols")
+    p.add_argument("query")
+    p.add_argument("--repo", type=Path, default=Path.cwd())
+    p.add_argument("--limit", type=int, default=30)
+    p = sub.add_parser("impact", help="Inspect one-hop static import relationships")
+    p.add_argument("path")
+    p.add_argument("--repo", type=Path, default=Path.cwd())
     context = sub.add_parser("context", help="Inspect bounded local context without calling agents")
     context.add_argument("requirement")
     context.add_argument("--repo", type=Path, default=Path.cwd())
@@ -171,6 +178,11 @@ def main():
             return 0
         if args.action == "package":
             print(json.dumps(package(args.output, args.agent), indent=2))
+            return 0
+        if args.action in ("symbols", "impact"):
+            root = root_for(args.repo)
+            result = symbols(root, args.query, args.limit) if args.action == "symbols" else impact(root, args.path)
+            print(json.dumps(result, ensure_ascii=True, indent=2))
             return 0
         if args.action == "context":
             root = root_for(args.repo)

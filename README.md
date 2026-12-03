@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v1.2
+# NOVA Personal Harness — v1.3
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -267,3 +267,7 @@ See [readiness and audit](docs/readiness.md). All `nova submit` executions now r
 ## v1.2 Developer experience
 
 See [quickstart](docs/quickstart.md) for `nova onboard`, `nova task`, `nova tasks`, `nova report` and `nova dashboard`. These are local wrappers over the v1.1 controller, not a new agent runtime. Preview first, approve exact request SHA, and review verified changes before merging. Dashboard is a static HTML snapshot, not a live server. Live authenticated agent tests remain opt-in.
+
+## v1.3 Advanced context
+
+See [advanced context](docs/context.md). The context engine now combines lexical matching, symbol matching and bounded one-hop import relationships. Python uses its built-in AST; JavaScript/TypeScript use heuristic static patterns; other languages retain lexical retrieval. `nova symbols QUERY` and `nova impact REPO_RELATIVE_PATH` inspect local metadata without model calls. No new dependency, external embeddings, complete call graph or persistent index. Parse results are cached by content in the current process and re-used across roles/repair rounds. Existing context byte limits and reviewer isolation remain unchanged.
