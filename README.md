@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v0.2
+# NOVA Personal Harness — v0.3
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -73,3 +73,27 @@ nova submit --request /tmp/nova-request.json
 - Optional read-only MCP server: `python -m pip install -e '.[mcp]'`; register `nova-mcp` (stdio) with your native client, e.g. `claude mcp add nova -- nova-mcp` and `codex mcp add nova -- nova-mcp` where supported. The server exposes capability and request-schema tools only; it does not launch agents, read source or modify files. Check CLI help and approve registration.
 
 These integrations are local-first; they do not install inside a remote Codex cloud runtime automatically. Skill discovery, hook approval, plugin loading and MCP handshake require live smoke tests on your installed client versions. Learning and evolution skills produce proposals only; they do not automatically store memory or modify the harness.
+
+## Adaptive orchestration (v0.3)
+
+New project profiles default to `primary: auto`, `mode: auto`, `preferred: claude`. Existing profiles are not overwritten by `nova sync`; set auto explicitly if desired. CLI run defaults to auto; direct Python start retains its prior explicit defaults. Explicit modes still work, except known sensitive requests require DEEP.
+
+```sh
+nova route "Sửa lỗi chính tả trong README" --prefer codex
+nova route "Thêm chức năng đăng nhập" --prefer claude
+nova route "Add a search feature" --accept "Existing results still work"
+```
+
+Route is a read-only, local explanation. It reports classification, matched English/Vietnamese signals, chosen primary, mode, stages, required and missing executables, and blockers. It does not authenticate or rank models. FAST is used for narrow low-risk signals; ordinary or unknown changes default to STANDARD; sensitive signals require DEEP. Keyword rules can misclassify tasks, so review the result and choose a stronger workflow when warranted.
+
+Auto selection uses an explicit preference and executable availability, not benchmark claims or remaining subscription quota. STANDARD/DEEP need both agents and never silently fall back to FAST. For direct auto CLI runs, review the route first; both providers must be authorized for code sharing. For JSON requests with auto settings, preview first and pass the exact displayed approval_route:
+
+```sh
+nova submit --request /tmp/nova-request.json --preview
+# Example only: use the approval_route actually printed by preview.
+nova submit --request /tmp/nova-request.json --expect-route claude:standard
+```
+
+The expectation pins the selected provider and workflow, not the entire request; review the request and trusted checks before execution. The controller stores its decision in state.json. After building, a scope guard examines all staged changed paths; sensitive paths outside DEEP, or more than five changed files in FAST, block the run with a suggested stronger mode. The user must review the retained worktree and approve a new run. No automatic provider expansion or transfer of unverified edits. This is a conservative heuristic, not a complete security detector. No automatic model ranking, quota integration, arbitrary workflow graph execution, or MCTS/LinUCB yet.
+
+After updating NOVA run `nova sync` in each project, review generated changes and commit manually. The new native plan/build instructions understand auto routing. Optional MCP adds read-only nova_route.

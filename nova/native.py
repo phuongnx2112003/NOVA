@@ -10,10 +10,12 @@ from pathlib import Path
 
 from . import __version__
 from .core import Blocked, git, start, execute, validate_checks
+from .routing import resolve
 
 SKILLS = ("nova-plan", "nova-build", "nova-review", "nova-debug", "nova-handoff",
           "nova-learn", "nova-evolve", "nova-status")
-DEFAULTS = {"primary": "claude", "mode": "standard", "checks": [], "repairs": 2, "timeout": 600}
+DEFAULTS = {"primary": "auto", "mode": "auto", "preferred": "claude",
+            "checks": [], "repairs": 2, "timeout": 600}
 RULES = """# NOVA coding instructions
 Inspect the codebase before editing. Define acceptance criteria and trusted checks.
 Keep changes in scope. Never weaken tests or fabricate evidence.
@@ -139,7 +141,9 @@ def load_request(repo, path):
     ):
         raise Blocked("explicit requirement and criteria required")
     validate_checks(d["checks"])
-    if d["primary"] not in ("claude", "codex") or d["mode"] not in ("fast", "standard", "deep"):
+    if (d["primary"] not in ("claude", "codex", "auto") or
+            d["mode"] not in ("fast", "standard", "deep", "auto") or
+            d["preferred"] not in ("claude", "codex")):
         raise Blocked("invalid primary or mode")
     for key, low, high in (("repairs", 0, 5), ("timeout", 1, 3600)):
         if type(d[key]) is not int or not low <= d[key] <= high:
@@ -147,14 +151,19 @@ def load_request(repo, path):
     return root, d
 
 
-def submit(repo, path, preview=False):
+def submit(repo, path, preview=False, expected_route=None):
     root, d = load_request(repo, path)
+    routing = resolve(d["requirement"], d["criteria"], d["primary"], d["mode"], d["preferred"])
     if preview:
-        return {"repository": str(root), "request": d, "executed": False}
+        return {"repository": str(root), "request": d, "routing": routing,
+                "approval_route": routing["primary"] + ":" + routing["mode"], "executed": False}
     if os.environ.get("NOVA_INTERNAL") == "1":
         raise Blocked("nested NOVA run prohibited")
+    if (d["primary"] == "auto" or d["mode"] == "auto") and not expected_route:
+        raise Blocked("auto submission requires --expect-route from an approved preview")
     folder = start(root, d["requirement"], d["criteria"], d["checks"],
-                   d["primary"], d["mode"], d["repairs"], d["timeout"])
+                   d["primary"], d["mode"], d["repairs"], d["timeout"],
+                   preferred=d["preferred"], expected_route=expected_route)
     print(f"Task folder: {folder}", flush=True)
     return execute(folder)
 
