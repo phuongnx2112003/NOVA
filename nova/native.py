@@ -15,7 +15,7 @@ from .context import DEFAULT_BUDGET, MEMORY_PATH, validate_budget
 from .verification import policy
 
 SKILLS = ("nova-plan", "nova-build", "nova-review", "nova-debug", "nova-handoff",
-          "nova-learn", "nova-evolve", "nova-status")
+          "nova-learn", "nova-evolve", "nova-status", "nova-collaborate")
 DEFAULTS = {"primary": "auto", "mode": "auto", "preferred": "claude",
             "checks": [], "repairs": 2, "timeout": 600, "context_bytes": DEFAULT_BUDGET, "verification": {}}
 RULES = """# NOVA coding instructions
