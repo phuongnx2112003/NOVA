@@ -178,3 +178,22 @@ flowchart TD
 ```
 
 Maximum eight worker nodes, at most two concurrently (one per provider). Each worker plans and builds on its own detached worktree at the approved baseline plus transitive ancestor patches. Only its incremental delta may be exported. Protected paths, ownership overlap, secret heuristics, nonregular/binary changes and unexpected scope block. Final capsule is a normal NOVA task initially blocked until all patches are applied; it enters verification without a new builder call and with zero repairs. Existing evidence gates and project protections remain in force. The final reviewer uses a fresh call, but is a provider that also contributed to the task. Do not interpret it as independent third-party certification. Collaboration reports and worktrees are retained, separate from ordinary run metrics; worker calls are not included in normal agent performance metrics. No distributed workers, automated task decomposition, OS sandbox or automatic conflict repair.
+
+## v1.5 Deep observability
+
+```mermaid
+flowchart TD
+ A[Claude Code JSON result] --> N[Usage normalization]
+ B[Codex JSONL completed turn] --> N
+ N --> C[Per-call metadata + monotonic timing]
+ D[Context retrieval and trusted checks] --> C
+ C --> R[Normal task capsule]
+ C --> W[Collaboration worker telemetry]
+ R --> O[Local trace and aggregate reports]
+ W --> O
+ R --> E[Benchmark trial usage coverage]
+ O --> Q[Matched trace comparison and post-run audit]
+ E --> F[Existing evolution report]
+```
+
+The adapters preserve the existing string result interface; only sanitized usage counts travel with the answer. Context and call duration are measured separately; test and browser invocations also record duration. Worker elapsed sum is not parallel wall time. Unknown, invalid and legacy usage is represented by null and explicit coverage, never fabricated as zero. Claude's reported client-side cost estimate is not actual billed spend; Codex cost is not available. Search reward, promotion policy and quality gates remain unchanged. No external telemetry service or dependency, no full native tool event trace, and no online token/cost limit.

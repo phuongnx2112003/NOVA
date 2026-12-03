@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v1.4
+# NOVA Personal Harness — v1.5
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -275,3 +275,9 @@ See [advanced context](docs/context.md). The context engine now combines lexical
 ## v1.4 Multi-agent collaboration
 
 See [collaboration guide](docs/collaboration.md). `nova collaborate plan` validates an explicit user-approved task DAG with disjoint file ownership. `nova collaborate run` executes up to two different-provider workers concurrently on separate worktrees, applies ancestor patches, rejects ownership and integration conflicts, then uses the existing standard quality gate on a combined candidate. `nova collaborate status` reads the historical report. Sensitive/DEEP tasks remain on the existing workflow. No auto decomposition, model-generated merge resolution, automatic resume or merge. Both providers contribute, so final fresh review is not a fully independent third-provider review. No new dependencies.
+
+## v1.5 Deep observability
+
+See [observability guide](docs/observability.md). Native structured CLI output is normalized into metadata-only per-call token counts, provider cost estimates, context size and timing. `nova trace`, `nova observe`, and `nova compare-traces` expose historical measurements with explicit coverage. Worker telemetry is retained in collaboration artifacts; evolution trial reports include observed usage. `nova observe --max-observed-tokens N` is a post-run local audit, not a live spending limit. No raw provider event stream, exact invoice or remaining subscription quota is collected. Authenticated live adapter verification remains required.
+
+Use `nova observe --html PATH` for a local offline usage report; output is exclusive and outside the project checkout.

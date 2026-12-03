@@ -168,6 +168,12 @@ class CollaborationTests(unittest.TestCase):
         result=self.run_collaboration(agent)
         self.assertEqual(result["phase"],"verified",result)
         self.assertEqual(set(observed[:2]),{"left","right"})
+        self.assertIsInstance(result['elapsed_ms'],int)
+        for key in ('left','right','join'):
+            telemetry=json.loads((self.root/'output'/key/'telemetry.json').read_text())
+            self.assertEqual(len(telemetry['learning_calls']),2)
+            self.assertEqual(result['workers'][key]['usage_summary']['calls'],2)
+            self.assertIsNone(result['workers'][key]['usage_summary']['total_tokens']['observed'])
         self.assertEqual(observed[2:],"join".split())
         capsule=Path(result["integration_task"])
         evidence=json.loads((capsule/"verification.json").read_text(encoding="utf-8"))

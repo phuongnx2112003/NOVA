@@ -146,6 +146,7 @@ def plan(repo, suite, algorithm="mcts", trials=3, repetitions=2, runs_dir=None):
 
 
 def actual_trial(case, config, runs_dir):
+    from .telemetry import calls_from, summarize
     ensure_clean(case["repo"], case["commit"])
     route = resolve(case["requirement"], case["criteria"], config["primary"], config["mode"], config["preferred"])
     if route["blockers"] or route["missing_agents"]:
@@ -157,12 +158,22 @@ def actual_trial(case, config, runs_dir):
                    verification=case["verification"])
     state = execute(folder)
     return {"verified": state["phase"] == "verified", "seconds": round(time.monotonic()-begin, 3),
-            "task_id": state["id"], "phase": state["phase"]}
+            "task_id": state["id"], "phase": state["phase"],
+            "usage_summary": summarize(calls_from(state))}
 
 
 def summary(rows):
-    return {"verified": sum(r["verified"] for r in rows), "total": len(rows),
-            "seconds": round(sum(r["seconds"] for r in rows), 3)}
+    usage = [r["usage_summary"] for r in rows if isinstance(r.get("usage_summary"),dict)]
+    result = {"verified": sum(r["verified"] for r in rows), "total": len(rows),
+              "seconds": round(sum(r["seconds"] for r in rows), 3)}
+    if usage:
+        result["usage_coverage"] = {"trials_with_summary":len(usage),"trials":len(rows),
+            "calls":sum(u["calls"] for u in usage)}
+        for key in ("total_tokens","estimated_cost_usd","context_bytes"):
+            observed = [u[key]["observed"] for u in usage if u[key]["observed"] is not None]
+            result["usage_coverage"][key] = {"observed":round(sum(observed),9) if observed else None,
+                "known_calls":sum(u[key]["known_calls"] for u in usage)}
+    return result
 
 
 def reward(rows):

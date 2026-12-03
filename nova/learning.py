@@ -114,7 +114,7 @@ def experience(state):
         selected = [c for c in calls if c.get("agent") == name]
         agents[name] = {"attempts": len(selected),
                         "completed": sum(c.get("status") == "completed" for c in selected),
-                        "elapsed_seconds": round(sum(max(0, c.get("elapsed_ms", 0)) for c in selected) / 1000, 3)}
+                        "elapsed_seconds": round(sum(max(0, c.get("elapsed_ms") or 0) for c in selected) / 1000, 3)}
     category = state.get("routing", {}).get("analysis", {}).get("category", "unknown")
     if category not in ("sensitive", "broad", "small_change", "bug", "general"):
         category = "unknown"
@@ -236,4 +236,4 @@ def metrics(repo, runs_dir):
             "skipped_invalid": skipped, "scan_limited": truncated,
             "by_primary_mode_category": buckets, "failure_task_counts": dict(failures),
             "human_outcomes": dict(human_outcomes),
-            "note": "Historical controller outcomes; not model quality rankings, token costs, or causal comparisons."}
+            "note": "Historical controller outcomes; not model quality rankings, token costs, or causal comparisons. Use nova observe for usage coverage."}

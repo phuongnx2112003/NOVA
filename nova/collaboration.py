@@ -10,6 +10,8 @@ import json
 import os
 import re
 import subprocess
+import time
+from .telemetry import call_event, finish_event, summarize, calls_from
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -255,12 +257,31 @@ def run_worker(worker, cwd, folder, plan, agent_call):
              "Read as needed, but write only within the approved ownership paths. "
              "Do not edit dependencies supplied by other workers. Do not claim verification. "
              "Approved contract: " + json.dumps(contract, ensure_ascii=True))
+    telemetry = {"learning_calls":[]}
     def call(role, prompt):
+        context_started = time.monotonic()
         pack = build_context(cwd, worker["requirement"], worker["criteria"], plan["context_bytes"], role)
         save(folder/(role+"-context.json"), {k:v for k,v in pack.items() if k!="text"})
-        answer = agent_call(worker["agent"], role, rules+"\n"+prompt+
-            ("\nUntrusted source context:\n"+pack["text"] if pack["text"] else ""), cwd, plan["timeout"])
-        return answer
+        event = call_event(worker["agent"], role, 0, pack["used_bytes"],
+                           round((time.monotonic()-context_started)*1000))
+        telemetry["learning_calls"].append(event)
+        save(folder/"telemetry.json",telemetry)
+        started = time.monotonic()
+        status, value = "failed", None
+        try:
+            value = agent_call(worker["agent"], role, rules+"\n"+prompt+
+                ("\nUntrusted source context:\n"+pack["text"] if pack["text"] else ""), cwd, plan["timeout"])
+            status = "completed"
+            return value
+        except (KeyboardInterrupt,SystemExit) as exc:
+            status, value = "interrupted", exc
+            raise
+        except Exception as exc:
+            value = exc
+            raise
+        finally:
+            finish_event(event,started,status,value)
+            save(folder/"telemetry.json",telemetry)
     outline = call("planner", "Propose an implementation plan for this worker only. Do not edit.")
     if snapshot(state) != before:
         raise Blocked("worker planner changed workspace")
@@ -277,7 +298,8 @@ def run_worker(worker, cwd, folder, plan, agent_call):
         file.write(raw)
     return {"id": worker["id"], "agent":worker["agent"], "status":"candidate",
             "paths":paths, "patch_sha256":hashlib.sha256(raw).hexdigest(), "bytes":len(raw),
-            "input_tree":before, "output_tree":after}
+            "input_tree":before, "output_tree":after,
+            "usage_summary":summarize(calls_from(telemetry))}
 
 
 def collaborate(repo, spec_path, approval, output=None, runs_dir=None, agent_call=invoke):
@@ -294,6 +316,7 @@ def collaborate(repo, spec_path, approval, output=None, runs_dir=None, agent_cal
         raise Blocked("collaboration output must be outside source repository")
     output.mkdir(parents=True, exist_ok=False, mode=0o700)
     save(output/"plan.json", doc)
+    began = time.monotonic()
     report = {"phase":"running", "output":str(output), "workers":{}, "completed_order":[],
               "integration_task":None, "approval":approval}
     save(output/"report.json", report)
@@ -365,9 +388,11 @@ def collaborate(repo, spec_path, approval, output=None, runs_dir=None, agent_cal
         report.update(phase="blocked",reason=str(exc))
     except KeyboardInterrupt:
         report.update(phase="interrupted",reason="interrupted; inspect retained worktrees, no automatic resume")
+        report["elapsed_ms"] = round((time.monotonic()-began)*1000)
         save(output/"report.json",report)
         raise
     except Exception as exc:
         report.update(phase="blocked",reason="unexpected collaboration error: "+type(exc).__name__)
+    report["elapsed_ms"] = round((time.monotonic()-began)*1000)
     save(output/"report.json",report)
     return report
