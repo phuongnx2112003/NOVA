@@ -299,6 +299,9 @@ def promote(output, approval):
         or {(r["case"],r["repeat"]) for r in b} != expected
         or len(a) != len(expected) or len(b) != len(expected)):
         raise Blocked("incomplete holdout results")
+    # Reject ineligible experiments before inspecting their worktrees.
+    if not gate(a,b,p["repetitions"])["eligible"] or report["candidate"] != candidate:
+        raise Blocked("holdout promotion gate did not pass")
     # Ensure each holdout result refers to a distinct controller-owned task record.
     # Local files are trusted, not a cryptographic attestation or hostile sandbox.
     from .learning import safe_id
@@ -335,8 +338,6 @@ def promote(output, approval):
             for name in ("security", "evidence", "review", "verification"):
                 if bytes_digest((folder/(name + ".json")).read_bytes()) != state["evidence_hashes"][name]:
                     raise Blocked("holdout evidence changed")
-    if not gate(a,b,p["repetitions"])["eligible"] or report["candidate"] != candidate:
-        raise Blocked("holdout promotion gate did not pass")
     path, raw = profile_bytes(p["project"])
     updated = json.loads(raw)
     updated.update({k:candidate[k] for k in KNOBS})

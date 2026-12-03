@@ -161,8 +161,12 @@ class EvolutionTests(unittest.TestCase):
         out = self.root/"exp"
         r = experiment(p,p["approval"],out,self.fake_runner(p,[]))
         self.assertFalse(r["report"]["gate"]["eligible"])
-        with self.assertRaises(Blocked):
-            promote(out,r["approval"])
+        original = self.profile.read_bytes()
+        with patch("nova.evolution.snapshot") as snapshot:
+            with self.assertRaisesRegex(Blocked, "holdout promotion gate did not pass"):
+                promote(out,r["approval"])
+            snapshot.assert_not_called()
+        self.assertEqual(self.profile.read_bytes(), original)
 
     def test_missing_evidence_prevents_promotion(self):
         p = self.make_plan("grid")
