@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "allowed_agents": [
+    "claude",
+    "codex"
+  ],
+  "role_agents": {
+    "planner": [
+      "claude",
+      "codex"
+    ],
+    "builder": [
+      "claude",
+      "codex"
+    ],
+    "reviewer": [
+      "claude",
+      "codex"
+    ]
+  },
+  "minimum_mode": "standard",
+  "max_agent_calls": 12,
+  "max_check_calls": 24,
+  "max_timeout": 600,
+  "max_repairs": 2,
+  "max_context_bytes": 24000,
+  "max_workers": 4,
+  "max_parallelism": 2,
+  "max_experiment_runs": 24,
+  "allow_collaboration": true,
+  "allow_evolution": true,
+  "require_strict_mapping": true,
+  "require_distinct_holdout_repos": true,
+  "require_os_isolation": false,
+  "protected_paths": [
+    "tests/acceptance"
+  ],
+  "allowed_checks": [
+    [
+      "python",
+      "-m",
+      "unittest",
+      "discover",
+      "-s",
+      "tests/acceptance",
+      "-v"
+    ]
+  ]
+}

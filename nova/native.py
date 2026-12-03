@@ -13,6 +13,7 @@ from .core import Blocked, git, start, execute, validate_checks
 from .routing import resolve
 from .context import DEFAULT_BUDGET, MEMORY_PATH, validate_budget
 from .verification import policy
+from . import governance as gov
 
 SKILLS = ("nova-plan", "nova-build", "nova-review", "nova-debug", "nova-handoff",
           "nova-learn", "nova-evolve", "nova-status", "nova-collaborate")
@@ -174,11 +175,18 @@ def submit(repo, path, preview=False, expected_route=None, expected_request=None
     root, d = load_request(repo, path)
     routing = resolve(d["requirement"], d["criteria"], d["primary"], d["mode"], d["preferred"])
     base = git(root, "rev-parse", "HEAD")
-    approval = digest(json.dumps({"repository": str(root), "base": base, "request": d,
+    governance = gov.load(root)
+    try:
+        d["verification"] = gov.validate_task(governance["policy"],routing,d["checks"],
+            d["verification"],d["repairs"],d["timeout"],d["context_bytes"])
+    except ValueError as exc:
+        raise Blocked(str(exc)) from None
+    approval = digest(json.dumps({"repository": str(root), "base": base, "request": d, "governance_sha256": governance["sha256"],
         "primary": routing["primary"], "mode": routing["mode"]},
         sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode())
     if preview:
         return {"repository": str(root), "base": base, "request": d, "routing": routing,
+                "governance": governance,
                 "approval_route": routing["primary"] + ":" + routing["mode"],
                 "approval_request": approval, "executed": False}
     if os.environ.get("NOVA_INTERNAL") == "1":
@@ -190,7 +198,8 @@ def submit(repo, path, preview=False, expected_route=None, expected_request=None
     folder = start(root, d["requirement"], d["criteria"], d["checks"],
                    d["primary"], d["mode"], d["repairs"], d["timeout"],
                    preferred=d["preferred"], expected_route=expected_route,
-                   context_bytes=d["context_bytes"], verification=d["verification"])
+                   context_bytes=d["context_bytes"], verification=d["verification"],
+                   expected_governance=governance["sha256"])
     print(f"Task folder: {folder}", flush=True)
     if json.loads((folder / "state.json").read_text(encoding="utf-8"))["base"] != base:
         raise Blocked("repository HEAD changed since preview; inspect retained run")

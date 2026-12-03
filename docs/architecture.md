@@ -197,3 +197,7 @@ flowchart TD
 ```
 
 The adapters preserve the existing string result interface; only sanitized usage counts travel with the answer. Context and call duration are measured separately; test and browser invocations also record duration. Worker elapsed sum is not parallel wall time. Unknown, invalid and legacy usage is represented by null and explicit coverage, never fabricated as zero. Claude's reported client-side cost estimate is not actual billed spend; Codex cost is not available. Search reward, promotion policy and quality gates remain unchanged. No external telemetry service or dependency, no full native tool event trace, and no online token/cost limit.
+
+## v1.6 Governance plane
+
+Project policy → normalized digest → preview/contract binding → pre-call authorization and persisted attempt limits → protected-path verification → local chained audit → promotion gate. Delivery, collaboration and configuration evolution consult the controller policy. Policy changes invalidate pending approval and governed resume. Distinct holdout repositories are optional; they are not hidden or OS-isolated. There is no new OS sandbox, signed log, external authorization service, real-time token cap, or automated canary. See docs/governance.md.

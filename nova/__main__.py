@@ -16,6 +16,7 @@ from .readiness import readiness
 from .dx import onboard, task, tasks, report, dashboard, PHASES
 from .collaboration import preview as collaboration_preview, collaborate
 from .telemetry import trace, project_usage, compare_traces, budget_check, export_html
+from . import governance as gov
 
 
 def main():
@@ -37,6 +38,12 @@ def main():
     for name in ("resume", "status"):
         sub.add_parser(name).add_argument("folder", type=Path)
     sub.add_parser("doctor")
+    governance = sub.add_parser("governance",help="Inspect local policy and audit chain")
+    actions = governance.add_subparsers(dest="governance_action",required=True)
+    p = actions.add_parser("show")
+    p.add_argument("--repo",type=Path,default=Path.cwd())
+    p = actions.add_parser("audit")
+    p.add_argument("folder",type=Path)
     p = sub.add_parser("trace", help="Read sanitized historical agent/check telemetry")
     p.add_argument("folder", type=Path)
     p = sub.add_parser("compare-traces", help="Compare two task traces with matching contracts")
@@ -158,6 +165,12 @@ def main():
             "run", "resume", "submit", "init", "sync", "package", "feedback", "onboard", "task"
         ):
             raise Blocked("nested NOVA operation from a worker is prohibited")
+        if args.action == "governance":
+            result = ({**gov.load(root_for(args.repo)),"constitution":list(gov.CONSTITUTION),
+                       "os_isolation_available":False} if args.governance_action=="show"
+                      else gov.audit_report(args.folder))
+            print(json.dumps(result,ensure_ascii=True,indent=2))
+            return 0
         if args.action in ("trace","compare-traces","observe"):
             if args.action == "trace":
                 result = trace(args.folder)
