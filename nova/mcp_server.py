@@ -21,7 +21,7 @@ def main():
     def nova_request_schema() -> dict:
         """Describe request format without executing any command."""
         return {"required": ["requirement", "criteria"],
-                "optional": ["primary", "mode", "checks", "repairs", "timeout", "preferred"],
+                "optional": ["primary", "mode", "checks", "repairs", "timeout", "preferred", "context_bytes"],
                 "checks": "nonempty trusted argv arrays or project profile",
                 "example": {"requirement": "Fix bug", "criteria": ["Regression passes"],
                             "checks": [["python", "-m", "unittest", "discover"]]}}

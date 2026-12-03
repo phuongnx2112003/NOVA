@@ -76,3 +76,21 @@ flowchart TD
 ```
 
 Routing is deterministic, bilingual for defined keywords, and versioned. It does not introduce model-based inference or performance estimates. Workflow composition describes existing runtime mechanisms and maps to executable FAST/STANDARD/DEEP paths, not an arbitrary DAG. Auto JSON submissions pin approved primary:mode; missing required CLIs block auto runs. Existing explicit profile selections remain unchanged unless sensitive-risk policy requires DEEP. Late escalation blocks instead of automatically starting more agent calls. Governance, stronger sandboxing, context retrieval and measured adaptive performance remain future work.
+
+## v0.4 Context engineering
+
+```mermaid
+flowchart TD
+ T[Contract + current role] --> R[Bounded lexical retrieval]
+ G[Committed path inventory] --> R
+ M[Curated committed project memory] --> R
+ R --> B[UTF-8 byte budget]
+ B --> P[Role-specific context pack]
+ P --> A[Existing Claude or Codex adapter]
+ P --> L[Context selection metadata]
+ S[State machine] --> C[Portable checkpoint]
+ C --> H[Handoff or resume]
+ H --> T
+```
+
+Planner and Builder receive relevant excerpts and selected project facts. Reviewer receives curated facts and the controller's independent diff, not the builder's reasoning transcript. The user owns project memory; the runtime does not promote it. Context metadata and checkpoints are local. Source retrieval is bounded lexical search, not a full dependency graph. Budget measures supplemental UTF-8 bytes, not native token use. Controller-level checkpoint reconstruction complements but does not replace native context compaction. Mid-task provider migration and semantic retrieval remain future work.
