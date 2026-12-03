@@ -1,0 +1,189 @@
+"""Native project integration for Claude Code and Codex."""
+import hashlib
+import json
+import os
+import sys
+import tempfile
+from datetime import datetime, timezone
+from importlib.resources import files
+from pathlib import Path
+
+from . import __version__
+from .core import Blocked, git, start, execute, validate_checks
+
+SKILLS = ("nova-plan", "nova-build", "nova-review", "nova-debug", "nova-handoff",
+          "nova-learn", "nova-evolve", "nova-status")
+DEFAULTS = {"primary": "claude", "mode": "standard", "checks": [], "repairs": 2, "timeout": 600}
+RULES = """# NOVA coding instructions
+Inspect the codebase before editing. Define acceptance criteria and trusted checks.
+Keep changes in scope. Never weaken tests or fabricate evidence.
+Use NOVA skills for explicit workflow requests. Skills do not grant permissions.
+Use an approved JSON request with nova submit for cross-agent work.
+Internal NOVA workers must not launch nested NOVA runs.
+Never automatically commit, push, merge or deploy a NOVA task.
+Do not expose secrets or share code across providers without permission.
+Only report controller verification when the controller actually passed.
+"""
+
+
+def pretty(obj):
+    return (json.dumps(obj, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def root_for(repo):
+    return Path(git(repo, "rev-parse", "--show-toplevel")).resolve()
+
+
+def target(root, rel):
+    rel = Path(rel)
+    if rel.is_absolute() or ".." in rel.parts:
+        raise Blocked("unsafe path")
+    p = root
+    for part in rel.parts:
+        p = p / part
+        if p.is_symlink():
+            raise Blocked(f"refusing symlink: {p}")
+    return p
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".nova-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def skill(name, agent):
+    text = files("nova").joinpath("skills", name, "SKILL.md").read_text(encoding="utf-8")
+    if agent == "claude":
+        text = text.replace("\n---\n", "\ndisable-model-invocation: true\n---\n", 1)
+    return text.encode("utf-8")
+
+
+def hook_config(agent):
+    return {"hooks": {event: [{"hooks": [{"type": "command",
+        "command": f"nova hook --agent {agent}", "timeout": 5}]}]
+        for event in ("SessionStart", "PreCompact", "Stop")}}
+
+
+def profile(root):
+    p = target(root, ".nova/profile.json")
+    data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    if not isinstance(data, dict) or set(data) - set(DEFAULTS):
+        raise Blocked("invalid project profile")
+    return {**DEFAULTS, **data}
+
+
+def install(repo, hooks=False):
+    root = root_for(repo)
+    manifest = target(root, ".nova/install.json")
+    previous = json.loads(manifest.read_text(encoding="utf-8"))["files"] if manifest.exists() else {}
+    if not isinstance(previous, dict):
+        raise Blocked("invalid install manifest")
+    desired = {}
+    for agent, prefix in (("claude", ".claude"), ("codex", ".agents")):
+        for name in SKILLS:
+            desired[f"{prefix}/skills/{name}/SKILL.md"] = skill(name, agent)
+    preserved = []
+    for rel, data in (("AGENTS.md", RULES.encode()), ("CLAUDE.md", b"@AGENTS.md\n")):
+        if target(root, rel).exists() and rel not in previous:
+            preserved.append(rel)
+        else:
+            desired[rel] = data
+    optional = {".claude/settings.json": pretty(hook_config("claude")),
+                ".codex/hooks.json": pretty(hook_config("codex"))}
+    for rel, data in optional.items():
+        if hooks or rel in previous:
+            desired[rel] = data
+    conflicts = []
+    for rel in desired:
+        p = target(root, rel)
+        if p.exists() and (not p.is_file() or rel not in previous or digest(p.read_bytes()) != previous[rel]):
+            conflicts.append(rel)
+    if conflicts:
+        raise Blocked("refusing to overwrite unmanaged or edited files: " + ", ".join(conflicts))
+    profile(root)
+    p = target(root, ".nova/profile.json")
+    for rel, data in desired.items():
+        dest = target(root, rel)
+        if not dest.exists() or dest.read_bytes() != data:
+            write(dest, data)
+    if not p.exists():
+        write(p, pretty(DEFAULTS))
+    managed = {**previous, **{rel: digest(data) for rel, data in desired.items()}}
+    write(manifest, pretty({"version": __version__, "files": managed}))
+    return {"root": str(root), "managed": len(managed), "preserved": preserved,
+            "profile": str(p), "hooks": [k for k in optional if k in managed]}
+
+
+def load_request(repo, path):
+    root = root_for(repo)
+    path = Path(path)
+    if path.stat().st_size > 128000:
+        raise Blocked("request too large")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or set(data) - (set(DEFAULTS) | {"requirement", "criteria"}):
+        raise Blocked("invalid request fields")
+    d = {**profile(root), **data}
+    req, criteria = d.get("requirement"), d.get("criteria")
+    if not isinstance(req, str) or not req.strip() or not isinstance(criteria, list) or not criteria or any(
+        not isinstance(c, str) or not c.strip() for c in criteria
+    ):
+        raise Blocked("explicit requirement and criteria required")
+    validate_checks(d["checks"])
+    if d["primary"] not in ("claude", "codex") or d["mode"] not in ("fast", "standard", "deep"):
+        raise Blocked("invalid primary or mode")
+    for key, low, high in (("repairs", 0, 5), ("timeout", 1, 3600)):
+        if type(d[key]) is not int or not low <= d[key] <= high:
+            raise Blocked(f"invalid {key}")
+    return root, d
+
+
+def submit(repo, path, preview=False):
+    root, d = load_request(repo, path)
+    if preview:
+        return {"repository": str(root), "request": d, "executed": False}
+    if os.environ.get("NOVA_INTERNAL") == "1":
+        raise Blocked("nested NOVA run prohibited")
+    folder = start(root, d["requirement"], d["criteria"], d["checks"],
+                   d["primary"], d["mode"], d["repairs"], d["timeout"])
+    print(f"Task folder: {folder}", flush=True)
+    return execute(folder)
+
+
+def package(output, agent):
+    root = Path(output).resolve()
+    root.mkdir(parents=True, exist_ok=False)
+    manifest = {"name": "nova", "version": __version__, "description": "NOVA coding workflows"}
+    if agent == "codex":
+        manifest["skills"] = "./skills/"
+    write(root / f".{agent}-plugin" / "plugin.json", pretty(manifest))
+    for name in SKILLS:
+        write(root / "skills" / name / "SKILL.md", skill(name, agent))
+    return {"directory": str(root), "agent": agent, "skills": list(SKILLS)}
+
+
+def record_hook(agent, stream=None, home=None):
+    payload = json.loads((sys.stdin if stream is None else stream).read(65537))
+    if not isinstance(payload, dict):
+        return
+    event = payload.get("hook_event_name")
+    if event not in ("SessionStart", "PreCompact", "Stop"):
+        return
+    source = payload.get("source")
+    if source not in ("startup", "resume", "clear", "compact", "fork"):
+        source = None
+    row = {"time": datetime.now(timezone.utc).isoformat(), "agent": agent,
+           "event": event, "source": source}
+    folder = Path(home or Path.home() / ".nova" / "telemetry")
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "hooks.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(row) + "\n")
