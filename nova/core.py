@@ -81,11 +81,14 @@ def command(agent, role, prompt, output):
                 "read-only" if read_only else "workspace-write",
                 "--output-last-message", str(output), "-"]
     if agent == "claude":
-        args = [exe, "-p", "--output-format", "json", "--permission-mode",
+        # --tools accepts a variadic list. Keep the positional prompt before
+        # options so newer Claude CLIs cannot consume it as a tool name.
+        args = [exe, "-p", "Follow the full task instructions supplied on stdin.",
+                "--output-format", "json", "--permission-mode",
                 "plan" if read_only else "acceptEdits"]
-        # Avoid granting Bash/MCP in unattended Claude invocations.
+        # Preserve the existing restricted tool list; no extra permissions.
         args += ["--tools", "Read,Glob,Grep" if read_only else "Read,Glob,Grep,Edit,Write"]
-        return args + ["Follow the full task instructions supplied on stdin."]
+        return args
     raise Blocked("unknown agent")
 
 
