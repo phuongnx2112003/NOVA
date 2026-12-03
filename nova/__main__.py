@@ -12,6 +12,7 @@ from .context import DEFAULT_BUDGET, build_context, checkpoint
 from .native import root_for, profile
 from .learning import experience, proposals, feedback, metrics, read_json
 from .evolution import plan, experiment, promote, rollback
+from .readiness import readiness
 
 
 def main():
@@ -33,6 +34,7 @@ def main():
     for name in ("resume", "status"):
         sub.add_parser(name).add_argument("folder", type=Path)
     sub.add_parser("doctor")
+    sub.add_parser("readiness", help="Probe CLI versions and optional dependencies without model calls")
     evolve = sub.add_parser("evolve", help="Controlled local harness experiments")
     actions = evolve.add_subparsers(dest="evolution_action", required=True)
     p = actions.add_parser("plan", help="Build a reviewable experiment plan without model calls")
@@ -84,6 +86,7 @@ def main():
     p.add_argument("--request", type=Path, required=True)
     p.add_argument("--preview", action="store_true")
     p.add_argument("--expect-route", help="Approved primary:mode from preview")
+    p.add_argument("--expect-request", help="SHA-256 approval_request from preview")
     p = sub.add_parser("package")
     p.add_argument("--agent", choices=["claude", "codex"], required=True)
     p.add_argument("--output", type=Path, required=True)
@@ -156,11 +159,15 @@ def main():
             print(json.dumps(decision, ensure_ascii=False, indent=2))
             return 0 if not decision["blockers"] and not decision["missing_agents"] else 1
         if args.action == "submit":
-            state = submit(args.repo, args.request, args.preview, args.expect_route)
+            state = submit(args.repo, args.request, args.preview, args.expect_route, args.expect_request)
             print(json.dumps(state if args.preview else {
                 k: state.get(k) for k in ("id", "phase", "branch", "workspace", "reason", "round", "routing", "escalation", "last_call", "context_bytes")
             }, indent=2, ensure_ascii=False))
             return 0 if args.preview or state["phase"] == "verified" else 1
+        if args.action == "readiness":
+            result = readiness(Path.cwd())
+            print(json.dumps(result, indent=2))
+            return 0 if result["ready_for_smoke_test"] else 1
         if args.action == "doctor":
             found = {name: shutil.which(name) for name in ("git", "claude", "codex")}
             print(json.dumps(found, indent=2))

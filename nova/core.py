@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
+import hashlib
 import subprocess
 import sys
 import tempfile
@@ -10,6 +12,7 @@ import time
 import uuid
 from pathlib import Path
 from datetime import datetime, timezone
+from . import __version__
 from .routing import resolve, scope_guard
 from .context import DEFAULT_BUDGET, build_context, checkpoint, validate_budget
 from .verification import policy, preflight, evidence_contract
@@ -21,23 +24,48 @@ class Blocked(RuntimeError):
 
 
 def run(argv, cwd, timeout=600, input_text=None, env=None):
-    return subprocess.run(argv, cwd=cwd, text=True, encoding="utf-8",
-                          errors="replace", capture_output=True, timeout=timeout,
-                          shell=False, env=env, **({"input": input_text} if input_text is not None
-                                         else {"stdin": subprocess.DEVNULL}))
+    # POSIX process group cleanup also handles ordinary descendants of npm,
+    # browser runners and coding CLIs. It is not a sandbox (setsid can escape).
+    if os.name != "posix":
+        return subprocess.run(argv, cwd=cwd, text=True, encoding="utf-8",
+                              errors="replace", capture_output=True, timeout=timeout,
+                              shell=False, env=env, **({"input": input_text} if input_text is not None
+                                             else {"stdin": subprocess.DEVNULL}))
+    with subprocess.Popen(argv, cwd=cwd, text=True, encoding="utf-8", errors="replace",
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
+                          shell=False, env=env, start_new_session=True) as process:
+        try:
+            out, err = process.communicate(input_text, timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            # Do not wait indefinitely for escaped descendants holding pipes.
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
+            process.wait()
+            raise
+        return subprocess.CompletedProcess(argv, process.returncode, out, err)
 
 
 def git(cwd, *args):
     p = run(["git", *args], cwd)
     if p.returncode:
         raise Blocked(f"git {args[0]} failed: {p.stderr.strip()}")
-    return p.stdout.strip()
+    return p.stdout if '-z' in args else p.stdout.rstrip('\r\n')
 
 
 def save(path, value):
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    fd, name = tempfile.mkstemp(prefix=".nova-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(value, file, ensure_ascii=True, indent=2, allow_nan=False)
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
 
 
 def command(agent, role, prompt, output):
@@ -83,7 +111,7 @@ def review_result(text, count):
         if any(not isinstance(x, str) or not x.strip() for x in findings):
             raise ValueError
         for i, check in enumerate(checks, 1):
-            if (not isinstance(check, dict) or check.get("id") != i or
+            if (not isinstance(check, dict) or type(check.get("id")) is not int or check["id"] != i or
                 check.get("status") not in ("PASS", "FAIL", "BLOCKED") or
                 not isinstance(check.get("evidence"), str) or not check["evidence"].strip()):
                 raise ValueError
@@ -112,7 +140,7 @@ def start(repo, requirement, criteria, checks, primary="claude", mode="standard"
         verification = policy(verification, len(criteria), len(checks))
     except ValueError as exc:
         raise Blocked(str(exc)) from None
-    if not requirement.strip() or not criteria or any(not c.strip() for c in criteria):
+    if not isinstance(requirement, str) or not requirement.strip() or not isinstance(criteria, list) or not criteria or any(not isinstance(c, str) or not c.strip() for c in criteria):
         raise Blocked("requirement and explicit acceptance criteria are required")
     try:
         routing = resolve(requirement, criteria, primary, mode, preferred)
@@ -125,7 +153,7 @@ def start(repo, requirement, criteria, checks, primary="claude", mode="standard"
     primary, mode = routing["primary"], routing["mode"]
     if expected_route is not None and expected_route != f"{primary}:{mode}":
         raise Blocked("route changed since preview; preview and approve again")
-    if not 0 <= repairs <= 5 or not 1 <= timeout <= 3600:
+    if type(repairs) is not int or type(timeout) is not int or not 0 <= repairs <= 5 or not 1 <= timeout <= 3600:
         raise Blocked("repairs must be 0..5 and timeout 1..3600 seconds")
     root = Path(git(repo, "rev-parse", "--show-toplevel"))
     if git(root, "status", "--porcelain"):
@@ -133,7 +161,9 @@ def start(repo, requirement, criteria, checks, primary="claude", mode="standard"
     base = git(root, "rev-parse", "HEAD")
     task_id = uuid.uuid4().hex[:12]
     folder = Path(home or Path.home() / ".nova" / "runs").resolve() / task_id
-    folder.mkdir(parents=True)
+    if folder.is_relative_to(root.resolve()):
+        raise Blocked("run storage must be outside the source repository")
+    folder.mkdir(parents=True, mode=0o700)
     workspace = folder / "workspace"
     branch = "nova/" + task_id
     git(root, "worktree", "add", "-b", branch, str(workspace), base)
@@ -142,7 +172,7 @@ def start(repo, requirement, criteria, checks, primary="claude", mode="standard"
                  primary=primary, mode=mode, max_repairs=repairs, timeout=timeout,
                  phase="planning", round=0, feedback="", events=[], routing=routing,
                  context_bytes=context_bytes, verification=verification,
-                 learning_calls=[], learning_rounds=[])
+                 learning_calls=[], learning_rounds=[], harness_version=__version__)
     save(folder / "state.json", state)
     save(folder / "checkpoint.json", checkpoint(state))
     return folder
@@ -169,6 +199,15 @@ def execute(folder, agent_call=invoke):
     try:
         state = json.loads(state_path.read_text(encoding="utf-8"))
         cwd = state["workspace"]
+        if state["phase"] not in ("planning", "building", "verifying", "verified", "blocked"):
+            raise Blocked("invalid task phase; inspect state manually")
+        if state["id"] != folder.name or Path(cwd).resolve() != folder/"workspace" or Path(cwd).is_symlink():
+            raise Blocked("task workspace does not match capsule")
+        if Path(git(cwd, "rev-parse", "--show-toplevel")).resolve() != Path(cwd).resolve():
+            raise Blocked("task workspace is not its own checkout")
+        # A detached or switched branch is rejected before any agent invocation.
+        if state["branch"] != "nova/" + state["id"] or git(cwd, "symbolic-ref", "--short", "HEAD") != state["branch"]:
+            raise Blocked("task branch changed")
         config = policy(state.get("verification"), len(state["criteria"]), len(state["checks"]))
         primary = state["primary"]
         secondary = "codex" if primary == "claude" else "claude"
@@ -225,11 +264,21 @@ def execute(folder, agent_call=invoke):
                 save(state_path, state)
 
         if state["phase"] == "verified":
-            if snapshot(state) != state["verified_tree"]:
-                update("blocked", reason="verified workspace changed; start a new task")
+            try:
+                if snapshot(state) != state["verified_tree"]:
+                    raise Blocked("verified workspace changed; start a new task")
+                if "evidence_hashes" in state or state.get("harness_version") == __version__:
+                    for name in ("security", "evidence", "review", "verification"):
+                        path = folder/(name + ".json")
+                        if hashlib.sha256(path.read_bytes()).hexdigest() != state["evidence_hashes"][name]:
+                            raise Blocked("verified evidence changed; start a new task")
+            except (Blocked, OSError, KeyError):
+                update("blocked", reason="verified workspace or evidence changed; start a new task")
             return state
         if state["phase"] == "blocked":
             return state
+        if state["phase"] != "planning" and not isinstance(state.get("plan"), str):
+            raise Blocked("missing persisted plan; inspect state manually")
         try:
             if state["phase"] == "planning":
                 before = snapshot(state)
@@ -243,6 +292,9 @@ def execute(folder, agent_call=invoke):
                     plan += "\nIndependent plan critique:\n" + critique
                 update("building", plan=plan)
             while True:
+                # Remove stale canonical reports before each replay/repair attempt.
+                for name in ("security", "evidence", "review", "verification"):
+                    (folder / (name + ".json")).unlink(missing_ok=True)
                 if state["phase"] == "building":
                     call(primary, "builder", "Implement the contract.\nPlan:\n" + state["plan"] +
                          "\nPrevious verification feedback:\n" + state["feedback"])
@@ -250,7 +302,7 @@ def execute(folder, agent_call=invoke):
                 tree = snapshot(state)
                 names = git(cwd, "diff", "--cached", "--name-only", "-z", "--no-renames",
                             state["base"], "--").split("\0")
-                diff = git(cwd, "diff", "--cached", "--no-ext-diff", state["base"], "--")
+                diff = git(cwd, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", state["base"], "--")
                 findings = preflight([p for p in names if p], diff, config)
                 save(folder / "security.json", {"tree": tree, "status": "FAIL" if findings else "PASS", "findings": findings})
                 if findings:
@@ -267,7 +319,7 @@ def execute(folder, agent_call=invoke):
                     raise Blocked("diff exceeds review budget; split task into smaller changes")
                 evidence = []
                 for i, argv in enumerate(state["checks"]):
-                    p = run(argv, cwd, state["timeout"])
+                    p = run(argv, cwd, state["timeout"], env={**os.environ, "NOVA_INTERNAL": "1"})
                     log = folder / f'{state["round"]}-check-{i}.txt'
                     log.write_text(p.stdout + "\n" + p.stderr, encoding="utf-8")
                     evidence.append({"id": f"check-{i+1}", "argv": argv, "exit_code": p.returncode,
@@ -309,7 +361,10 @@ def execute(folder, agent_call=invoke):
                 save(folder / "verification.json", report)
                 if (review["status"] == "PASS" and report["status"] == "PASS"
                         and all(e["exit_code"] == 0 for e in evidence)):
-                    update("verified", verified_tree=tree, reason="checks and review passed; human review required before merge")
+                    hashes = {name: hashlib.sha256((folder/(name + ".json")).read_bytes()).hexdigest()
+                              for name in ("security", "evidence", "review", "verification")}
+                    update("verified", verified_tree=tree, evidence_hashes=hashes,
+                           reason="checks and review passed; human review required before merge")
                     return state
                 if review["status"] == "BLOCKED" or state["round"] >= state["max_repairs"]:
                     raise Blocked("review blocked or repair budget exhausted")

@@ -13,7 +13,7 @@ import time
 from itertools import product
 from pathlib import Path
 from . import __version__
-from .core import Blocked, git, start, execute, validate_checks, save
+from .core import Blocked, git, start, execute, validate_checks, save, snapshot
 from .native import profile, root_for, target, write, pretty
 from .context import validate_budget
 from .learning import metrics, read_json
@@ -299,6 +299,9 @@ def promote(output, approval):
         or {(r["case"],r["repeat"]) for r in b} != expected
         or len(a) != len(expected) or len(b) != len(expected)):
         raise Blocked("incomplete holdout results")
+    # Reject ineligible experiments before inspecting their worktrees.
+    if not gate(a,b,p["repetitions"])["eligible"] or report["candidate"] != candidate:
+        raise Blocked("holdout promotion gate did not pass")
     # Ensure each holdout result refers to a distinct controller-owned task record.
     # Local files are trusted, not a cryptographic attestation or hostile sandbox.
     from .learning import safe_id
@@ -328,8 +331,13 @@ def promote(output, approval):
             evidence = read_json(folder/"verification.json")
             if evidence.get("tree") != state.get("verified_tree") or evidence.get("status") != "PASS" or not evidence.get("strict_mapping"):
                 raise Blocked("holdout verification evidence missing or mismatched")
-    if not gate(a,b,p["repetitions"])["eligible"] or report["candidate"] != candidate:
-        raise Blocked("holdout promotion gate did not pass")
+            if state.get("harness_version") != __version__:
+                raise Blocked("holdout task requires current harness version")
+            if Path(state["workspace"]).resolve() != folder/"workspace" or snapshot(state) != state["verified_tree"]:
+                raise Blocked("holdout workspace changed")
+            for name in ("security", "evidence", "review", "verification"):
+                if bytes_digest((folder/(name + ".json")).read_bytes()) != state["evidence_hashes"][name]:
+                    raise Blocked("holdout evidence changed")
     path, raw = profile_bytes(p["project"])
     updated = json.loads(raw)
     updated.update({k:candidate[k] for k in KNOBS})

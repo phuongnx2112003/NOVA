@@ -29,8 +29,8 @@ class VerificationTests(unittest.TestCase):
         self.assertTrue(findings)
         self.assertNotIn("abcdefghijkl", json.dumps(findings))
 
-    def test_deleted_secret_not_flagged(self):
-        self.assertEqual(preflight(["a.py"], '-api_key = "sk-abcdefghijklmnopqrstuv"', policy({}, 1, 1)), [])
+    def test_deleted_secret_blocks_diff_disclosure(self):
+        self.assertTrue(preflight(["a.py"], '-api_key = "sk-abcdefghijklmnopqrstuv"', policy({}, 1, 1)))
 
     def test_sensitive_path(self):
         self.assertTrue(preflight([".env"], "", policy({}, 1, 1)))
