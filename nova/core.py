@@ -19,6 +19,7 @@ from .verification import policy, preflight, evidence_contract
 from .learning import experience, record_round, round_observation
 from .telemetry import AgentAnswer, claude_result, codex_usage, call_event, finish_event
 from . import governance as gov
+from . import modules as harness
 
 
 class Blocked(RuntimeError):
@@ -146,7 +147,7 @@ def validate_checks(checks):
 
 def start(repo, requirement, criteria, checks, primary="claude", mode="standard",
           repairs=2, timeout=600, home=None, preferred="claude", expected_route=None,
-          context_bytes=DEFAULT_BUDGET, verification=None, expected_governance=None):
+          context_bytes=DEFAULT_BUDGET, verification=None, expected_governance=None, modules=None):
     validate_checks(checks)
     try:
         validate_budget(context_bytes)
@@ -173,6 +174,10 @@ def start(repo, requirement, criteria, checks, primary="claude", mode="standard"
         raise Blocked("commit or stash your current changes before starting")
     base = git(root, "rev-parse", "HEAD")
     try:
+        if modules is None:
+            from .native import profile
+            modules = profile(root)["modules"]
+        modules = harness.normalize(modules)
         governance = gov.load(root)
         if expected_governance is not None and governance["sha256"] != expected_governance:
             raise gov.Denied("governance changed since approval")
@@ -194,7 +199,8 @@ def start(repo, requirement, criteria, checks, primary="claude", mode="standard"
                  phase="planning", round=0, feedback="", events=[], routing=routing,
                  context_bytes=context_bytes, verification=verification,
                  learning_calls=[], learning_rounds=[], learning_checks=[], harness_version=__version__,
-                 governance_sha256=governance["sha256"])
+                 governance_sha256=governance["sha256"], modules=modules,
+                 module_registry_sha256=harness.registry_hash())
     state["governance_contract_sha256"] = gov.task_digest(state)
     state["governance_audit_head"] = gov.audit(folder, governance["sha256"], "task_created", "allow")
     save(folder / "state.json", state)
@@ -234,6 +240,11 @@ def execute(folder, agent_call=invoke):
             raise Blocked("task branch changed")
         config = policy(state.get("verification"), len(state["criteria"]), len(state["checks"]))
         primary = state["primary"]
+        if "modules" not in state and state["phase"] not in ("verified","blocked"):
+            raise Blocked("legacy unfinished task lacks pinned modules; create a new task")
+        modules = harness.normalize(state.get("modules",{}))
+        if "modules" in state and state.get("module_registry_sha256") != harness.registry_hash():
+            raise Blocked("module registry changed; new task required")
         current = gov.load(state["repository"])
         policy_hash = state.get("governance_sha256",current["sha256"])
         if "governance_sha256" not in state and state["phase"] not in ("verified","blocked"):
@@ -292,7 +303,8 @@ def execute(folder, agent_call=invoke):
             # Fresh context per role and round; never import opaque provider history.
             context_started = time.monotonic()
             pack = build_context(cwd, state["requirement"], state["criteria"],
-                                 state.get("context_bytes", DEFAULT_BUDGET), role)
+                                 harness.context_budget(modules,role,state.get("context_bytes", DEFAULT_BUDGET)), role)
+            pack["modules"] = modules
             label = f'context-{state["round"]}-{role}-{agent}.json'
             save(folder / label, {k: v for k, v in pack.items() if k != "text"})
             state["last_call"] = {"agent": agent, "role": role, "context": label,
@@ -314,7 +326,8 @@ def execute(folder, agent_call=invoke):
             value = None
             status = "failed"
             try:
-                answer = agent_call(agent, role, rules + "\n" + prompt + supplement, cwd, state["timeout"])
+                guidance = harness.prompt_for(modules,role)
+                answer = agent_call(agent, role, rules + "\n" + prompt + ("\n" + guidance if guidance else "") + supplement, cwd, state["timeout"])
                 (folder / f'{state["round"]}-{role}-{agent}.txt').write_text(answer, encoding="utf-8")
                 value = answer
                 status = "completed"

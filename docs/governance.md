@@ -25,3 +25,7 @@ A changed policy invalidates pending previews and governed task resumes. Unfinis
 Governance applies to NOVA-controlled execution, not manual invocation of Claude/Codex or hostile processes on the same host. It relies on trusted controller, file system, local operator, native CLI permissions, project scripts and Git. Worktree isolation is not OS isolation. No new filesystem/network sandbox backend is claimed: require_os_isolation true deliberately refuses agent execution until such a backend is implemented and verified. There is no third-party hidden holdout service, independent security audit, signed policy, automatic canary, real-time quota enforcement or certified production security. Use isolated disposable environments and credentials for untrusted projects; do not run them with ordinary local permissions.
 
 No model calls are made by the governance inspection commands. Live provider and environment validation are still required.
+
+## v2.0 module evolution
+
+Module selections and the versioned registry digest are part of new task contracts and benchmark plans. Only built-in module IDs may be selected. Existing governance, provider authorization, protected tests, timeouts, attempt budgets and explicit promotion remain mandatory. Unfinished tasks created before the module registry must be recreated; terminal tasks retain their prior evidence. No arbitrary model-generated prompts, new executable source or skill files may be promoted by this mechanism.

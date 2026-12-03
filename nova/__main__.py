@@ -12,6 +12,7 @@ from .context import DEFAULT_BUDGET, build_context, checkpoint, symbols, impact
 from .native import root_for, profile
 from .learning import experience, proposals, feedback, metrics, read_json
 from .evolution import plan, experiment, promote, rollback
+from . import modules as harness
 from .readiness import readiness
 from .dx import onboard, task, tasks, report, dashboard, PHASES
 from .collaboration import preview as collaboration_preview, collaborate
@@ -103,7 +104,13 @@ def main():
     p.add_argument("--algorithm", choices=["mcts", "linucb", "grid"], default="mcts")
     p.add_argument("--trials", type=int, default=3)
     p.add_argument("--repetitions", type=int, default=2)
+    p.add_argument("--modules",action="store_true",help="Search built-in module compositions instead of routing knobs")
+    p.add_argument("--objective",choices=["latency","tokens"],default="latency")
     p.add_argument("--runs-dir", type=Path, default=Path.home()/".nova"/"runs")
+    p = actions.add_parser("propose",help="Analyze historical failure signals without model calls")
+    p.add_argument("--repo",type=Path,default=Path.cwd())
+    p.add_argument("--runs-dir",type=Path,default=Path.home()/".nova"/"runs")
+    p = actions.add_parser("registry",help="Inspect closed module registry")
     p = actions.add_parser("run", help="Execute explicitly approved benchmark plan")
     p.add_argument("--plan", type=Path, required=True)
     p.add_argument("--approve", required=True)
@@ -214,7 +221,12 @@ def main():
             return 1 if args.action == "task" and args.approve is not None and result["phase"] != "verified" else 0
         if args.action == "evolve":
             if args.evolution_action == "plan":
-                result = plan(args.repo, args.suite, args.algorithm, args.trials, args.repetitions, args.runs_dir)
+                result = plan(args.repo, args.suite, args.algorithm, args.trials, args.repetitions, args.runs_dir,args.modules,args.objective)
+            elif args.evolution_action == "propose":
+                root=root_for(args.repo)
+                result=harness.hypotheses(metrics(root,args.runs_dir),profile(root)["modules"])
+            elif args.evolution_action == "registry":
+                result={"registry":harness.REGISTRY,"sha256":harness.registry_hash(),"defaults":harness.DEFAULT_MODULES}
             elif args.evolution_action == "run":
                 result = experiment(read_json(args.plan), args.approve, args.output)
             elif args.evolution_action == "promote":
@@ -245,8 +257,10 @@ def main():
             return 0
         if args.action == "context":
             root = root_for(args.repo)
-            budget = profile(root)["context_bytes"] if args.budget is None else args.budget
-            pack = build_context(root, args.requirement, args.accept, budget, args.role)
+            config=profile(root)
+            budget = config["context_bytes"] if args.budget is None else args.budget
+            pack = build_context(root, args.requirement, args.accept, harness.context_budget(config["modules"],args.role,budget), args.role)
+            pack["modules"]=config["modules"]
             if not args.show_text:
                 pack.pop("text")
             print(json.dumps(pack, ensure_ascii=True, indent=2))

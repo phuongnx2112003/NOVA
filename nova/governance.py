@@ -228,4 +228,7 @@ def audit_report(folder):
 def task_digest(state):
     keys=("id","repository","workspace","branch","base","requirement","criteria","checks",
           "primary","mode","max_repairs","timeout","context_bytes","verification","governance_sha256")
-    return digest({**{k:state[k] for k in keys},"collaboration":state.get("collaboration")})
+    payload={**{k:state[k] for k in keys},"collaboration":state.get("collaboration")}
+    if "modules" in state:
+        payload.update(modules=state["modules"],module_registry_sha256=state["module_registry_sha256"])
+    return digest(payload)
