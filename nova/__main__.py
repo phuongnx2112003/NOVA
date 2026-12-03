@@ -15,7 +15,8 @@ from .evolution import plan, experiment, promote, rollback
 from . import modules as harness
 from .readiness import readiness
 from .launcher import launchers
-from .dx import onboard, task, tasks, report, dashboard, PHASES
+from .dx import onboard, task, tasks, report, dashboard, PHASES, execution_summary
+from .delivery import deliver
 from .collaboration import preview as collaboration_preview, collaborate
 from .telemetry import trace, project_usage, compare_traces, budget_check, export_html
 from . import governance as gov
@@ -82,6 +83,12 @@ def main():
     p.add_argument("--mode", choices=["auto", "fast", "standard", "deep"])
     p.add_argument("--prefer", choices=["claude", "codex"])
     p.add_argument("--approve", help="Exact approval_request from a previous preview")
+    p.add_argument("--verification", type=Path, help="Explicit reviewed verification JSON (including criterion_checks)")
+    p = sub.add_parser("deliver", help="Preview or stage the exact verified candidate; no commit or merge")
+    p.add_argument("task_id")
+    p.add_argument("--repo", type=Path, default=Path.cwd())
+    p.add_argument("--runs-dir", type=Path, default=Path.home()/".nova"/"runs")
+    p.add_argument("--approve", help="Exact delivery approval from a reviewed preview")
     for name in ("tasks", "report", "dashboard"):
         p = sub.add_parser(name, help={"tasks": "List local project tasks",
              "report": "Read historical task metadata by ID",
@@ -173,11 +180,14 @@ def main():
     try:
         if os.environ.get("NOVA_INTERNAL") == "1" and (
             args.action in ("run", "resume", "submit", "init", "sync", "package", "feedback",
-                            "onboard", "task", "launcher")
+                            "onboard", "task", "launcher", "deliver")
             or (args.action == "evolve" and args.evolution_action in ("run", "promote", "rollback"))
             or (args.action == "collaborate" and args.collaboration_action == "run")
         ):
             raise Blocked("nested NOVA operation from a worker is prohibited")
+        if args.action == "deliver":
+            print(json.dumps(deliver(args.repo, args.runs_dir, args.task_id, args.approve), indent=2))
+            return 0
         if args.action == "launcher":
             print(json.dumps(launchers(args.apply), indent=2))
             return 0
@@ -216,10 +226,9 @@ def main():
             elif args.action == "task":
                 result = task(args.repo, args.requirement, args.accept, args.primary, args.mode,
                               args.prefer, [json.loads(x) for x in args.check] if args.check else None,
-                              args.approve)
+                              args.approve, read_json(args.verification) if args.verification else None)
                 if args.approve is not None:
-                    result = {k: result.get(k) for k in ("id", "phase", "branch", "workspace",
-                              "reason", "round", "routing", "escalation")}
+                    result = execution_summary(result)
             elif args.action == "tasks":
                 result = tasks(args.repo, args.runs_dir, args.phase, args.limit)
             elif args.action == "report":
@@ -227,7 +236,7 @@ def main():
             else:
                 result = dashboard(args.repo, args.runs_dir, args.output, args.limit)
             print(json.dumps(result, ensure_ascii=True, indent=2))
-            return 1 if args.action == "task" and args.approve is not None and result["phase"] != "verified" else 0
+            return 1 if args.action == "task" and ((args.approve is not None and result["phase"] != "verified") or (args.approve is None and not result["working_tree_clean"])) else 0
         if args.action == "evolve":
             if args.evolution_action == "plan":
                 result = plan(args.repo, args.suite, args.algorithm, args.trials, args.repetitions, args.runs_dir,args.modules,args.objective)
@@ -302,10 +311,8 @@ def main():
             return 0 if not decision["blockers"] and not decision["missing_agents"] else 1
         if args.action == "submit":
             state = submit(args.repo, args.request, args.preview, args.expect_route, args.expect_request)
-            print(json.dumps(state if args.preview else {
-                k: state.get(k) for k in ("id", "phase", "branch", "workspace", "reason", "round", "routing", "escalation", "last_call", "context_bytes")
-            }, indent=2, ensure_ascii=False))
-            return 0 if args.preview or state["phase"] == "verified" else 1
+            print(json.dumps(state if args.preview else execution_summary(state), indent=2, ensure_ascii=False))
+            return 0 if (args.preview and state["working_tree_clean"]) or (not args.preview and state["phase"] == "verified") else 1
         if args.action == "readiness":
             result = readiness(Path.cwd())
             print(json.dumps(result, indent=2))

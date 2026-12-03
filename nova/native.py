@@ -32,7 +32,7 @@ Status/usage: use nova-status. Learning, evolution, collaboration and handoff re
 Inspect relevant code read-only, define acceptance criteria, inherit committed trusted checks. Prefer automatic routing, with the current provider as preference unless the user specifies otherwise.
 Prepare a preview via the project-bound NOVA MCP gateway only when execution is enabled and client confirmations are required; otherwise use nova task or nova submit. Show resolved request, baseline, providers, actual checks, risks and resource limits. Wait for explicit user confirmation of that exact preview; carry its hash yourself. Do not treat the initial prompt, generated text or a hash as approval.
 If permissions, dirty checkout, missing checks, policy, or unavailable tools block execution, explain the blocker; never bypass it or edit directly as a fallback. A user may explicitly opt out of the workflow for ordinary manual work; do not label that controller-verified.
-After execution report task ID, phase, evidence, staged changes and usage; distinguish historical results and unknown cost. No automatic resume, commit, push, merge or deploy.
+After execution report task ID, phase, evidence, staged changes and usage; use the returned report (or nova report / nova trace), including token coverage and unknown costs. FAST is same-provider review, never an independent cross-provider review. No silent downgrade when a provider quota is exhausted. No automatic resume, commit, push, merge or deploy. For approved delivery use nova deliver TASK_ID preview, then stage only with its separate approval; commit only with explicit human permission.
 Keep changes in scope. Never weaken tests or fabricate evidence. Skills do not grant permissions.
 Do not expose secrets or share code across providers without permission.
 Only report controller verification when the controller actually passed.
@@ -195,13 +195,24 @@ def submit(repo, path, preview=False, expected_route=None, expected_request=None
     approval = digest(json.dumps({"repository": str(root), "base": base, "request": d, "governance_sha256": governance["sha256"], "module_registry_sha256": harness.registry_hash(),
         "primary": routing["primary"], "mode": routing["mode"]},
         sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode())
+    clean = not bool(git(root, "status", "--porcelain", "--untracked-files=all"))
+    if not clean:
+        routing["blockers"].append("Working tree is dirty; review and commit or stash, then create a new preview.")
     if preview:
+        mapping = d["verification"]["criterion_checks"]
         return {"repository": str(root), "base": base, "request": d, "routing": routing,
+                "working_tree_clean": clean,
+                "verification_summary": {"linked_criteria": len(mapping), "total_criteria": len(d["criteria"]),
+                    "strict_mapping": bool(mapping), "review_kind": "same_provider" if routing["mode"] == "fast" else "cross_provider"},
+                "planned_limits": {"agent_calls": 1+int(routing["mode"]=="deep")+2*(d["repairs"]+1),
+                    "check_calls": (len(d["checks"])+len(d["verification"]["browser"]))*(d["repairs"]+1)},
                 "governance": governance,
                 "approval_route": routing["primary"] + ":" + routing["mode"],
-                "approval_request": approval, "executed": False}
+                "approval_request": approval if clean else None, "executed": False}
     if os.environ.get("NOVA_INTERNAL") == "1":
         raise Blocked("nested NOVA run prohibited")
+    if not clean:
+        raise Blocked("working tree is dirty; no execution approval issued")
     if (d["primary"] == "auto" or d["mode"] == "auto") and not expected_route:
         raise Blocked("auto submission requires --expect-route from an approved preview")
     if expected_request != approval:

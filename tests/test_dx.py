@@ -117,3 +117,32 @@ class DeveloperExperienceTests(unittest.TestCase):
         self.runs.mkdir()
         (self.runs/"bad").mkdir()
         self.assertEqual(tasks(self.repo,self.runs)["skipped_invalid"],1)
+
+
+    @patch("nova.routing.available_agents",return_value={"claude":False,"codex":True})
+    def test_dirty_preview_never_issues_approval(self,_):
+        kwargs={"checks":[["git","status"]],"primary":"codex","mode":"fast"}
+        clean=task(self.repo,"Add function",["Works"],**kwargs)
+        self.assertTrue(clean["working_tree_clean"])
+        (self.repo/"untracked.txt").write_text("data")
+        dirty=task(self.repo,"Add function",["Works"],**kwargs)
+        self.assertFalse(dirty["working_tree_clean"])
+        self.assertIsNone(dirty["approval_request"])
+        self.assertTrue(dirty["routing"]["blockers"])
+        with patch("nova.native.start") as starter:
+            with self.assertRaisesRegex(Blocked,"dirty"):
+                task(self.repo,"Add function",["Works"],approve=clean["approval_request"],**kwargs)
+            starter.assert_not_called()
+
+    @patch("nova.routing.available_agents",return_value={"claude":False,"codex":True})
+    def test_explicit_fast_and_mapping(self,_):
+        kwargs={"checks":[["git","status"]],"primary":"codex","mode":"fast"}
+        result=task(self.repo,"Add function",["Works"],
+                    verification={"criterion_checks":{"1":["check-1"]}},**kwargs)
+        self.assertEqual(result["routing"]["required_agents"],["codex"])
+        self.assertEqual(result["verification_summary"]["review_kind"],"same_provider")
+        self.assertEqual(result["verification_summary"]["linked_criteria"],1)
+        self.assertEqual(result["planned_limits"]["agent_calls"],7)
+        self.assertEqual(result["planned_limits"]["check_calls"],3)
+        with self.assertRaises(Blocked):
+            task(self.repo,"Add function",["Works"],approve=result["approval_request"],**kwargs)

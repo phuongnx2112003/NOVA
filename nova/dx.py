@@ -6,6 +6,7 @@ from pathlib import Path
 from .core import Blocked, git, validate_checks
 from .native import root_for, target, profile, install, submit, write, pretty
 from .learning import read_json, safe_id, experience, MAX_RUNS
+from .telemetry import trace
 
 PHASES = ("planning", "building", "verifying", "verified", "blocked")
 
@@ -67,11 +68,11 @@ def onboard(repo, apply=False, checks=None, hooks=False):
 
 
 def task(repo, requirement, criteria, primary=None, mode=None, prefer=None,
-         checks=None, approve=None):
+         checks=None, approve=None, verification=None):
     """Reconstruct a request on each invocation and use the existing SHA approval."""
     root = root_for(repo)
     data = {"requirement": requirement, "criteria": criteria}
-    for key, value in (("primary", primary), ("mode", mode), ("preferred", prefer), ("checks", checks)):
+    for key, value in (("primary", primary), ("mode", mode), ("preferred", prefer), ("checks", checks), ("verification", verification)):
         if value is not None:
             data[key] = value
     # Temp data lives outside the checkout, with no permanent request file.
@@ -83,10 +84,10 @@ def task(repo, requirement, criteria, primary=None, mode=None, prefer=None,
         preview = submit(root, path, preview=True)
         if approve is None:
             return preview
+        if preview["routing"]["blockers"] or preview["routing"]["missing_agents"]:
+            raise Blocked("approved route is unavailable or prohibited: " + "; ".join(preview["routing"]["blockers"] + preview["routing"]["missing_agents"]))
         if approve != preview["approval_request"]:
             raise Blocked("request or baseline changed; preview and approve again")
-        if preview["routing"]["blockers"] or preview["routing"]["missing_agents"]:
-            raise Blocked("approved route is unavailable or prohibited")
         return submit(root, path, expected_route=preview["approval_route"],
                       expected_request=approve)
 
@@ -150,8 +151,24 @@ def report(repo, runs_dir, task_id):
         p = folder / (name + ".json")
         # Only expose existence, not raw evidence, even in HTML.
         evidence[name] = p.is_file() and not p.is_symlink()
-    return {"task": row, "artifacts_present": evidence,
-            "note": "Historical state, not a fresh verification. Use nova resume on a verified run to recheck integrity; review full evidence locally."}
+    observed = trace(folder)
+    # Do not expose criterion text, source, raw transcripts, or check commands.
+    verification = None
+    if evidence["verification"]:
+        try:
+            v = read_json(folder / "verification.json")
+            rows = v["criteria"]
+            if isinstance(rows, list) and len(rows) <= 10000:
+                verification = {"strict_mapping": v.get("strict_mapping") is True,
+                    "criteria": len(rows), "linked_pass": sum(r.get("deterministic_status")=="PASS" for r in rows),
+                    "unlinked": sum(r.get("deterministic_status")=="UNLINKED" for r in rows),
+                    "status": v.get("status") if v.get("status") in ("PASS","FAIL") else "UNKNOWN"}
+        except (ValueError, OSError, KeyError, TypeError, AttributeError):
+            pass
+    return {"task": row, "artifacts_present": evidence, "verification_summary": verification,
+            "usage": observed["summary"], "complete_records": observed["complete_records"],
+            "checks": observed["checks"], "review_kind": "same_provider" if row["mode"]=="fast" else "cross_provider",
+            "note": "Historical state, not a fresh verification. Observed usage is not a bill; unknown costs are not zero. Review full evidence locally."}
 
 
 def dashboard(repo, runs_dir, output, limit=100):
@@ -190,3 +207,18 @@ small{opacity:.8}code{font-family:monospace}footer{margin-top:24px}</style></hea
         file.write(body)
     return {"output": str(output), "displayed": len(rows), "matched": data["matched"],
             "scan_limited": data["scan_limited"], "historical": True}
+
+
+def execution_summary(state):
+    """Keep the run ID even if optional reporting fails after execution."""
+    result = {k: state.get(k) for k in ("id", "phase", "branch", "workspace",
+              "reason", "round", "routing", "escalation", "last_call", "context_bytes")}
+    try:
+        folder = Path(state["workspace"]).parent
+        result["task_folder"] = str(folder)
+        if folder.name != safe_id(state["id"]):
+            raise ValueError("task folder mismatch")
+        result["report"] = report(state["repository"], folder.parent, state["id"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, Blocked):
+        result["report"] = {"note": "Report unavailable; inspect retained task with nova report/trace. Do not retry execution."}
+    return result

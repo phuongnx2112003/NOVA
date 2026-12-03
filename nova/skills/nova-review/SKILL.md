@@ -8,3 +8,5 @@ description: Review a change independently without editing.
 Inspect the requirement, Git diff and surrounding code. Report concrete defects with severity, file/line, evidence and correction. Distinguish executed tests from unrun tests. Do not edit source. For a NOVA task read its state/evidence and compare to the actual diff. Manual review is not controller verification.
 
 For NOVA runs inspect `nova evidence PATH` and the exact Git tree. A screenshot is evidence for human visual review, not proof of visual quality; a linked check's exit code does not prove adequate coverage. Do not approve weakened tests or protected paths.
+
+For delivery, use nova deliver TASK_ID to verify candidate integrity and preview the staged-tree transfer. Show the diff and obtain separate human approval before staging. Do not auto-commit, merge, push, or delete evidence. A stale baseline requires a new task, not an automatic rebase.
