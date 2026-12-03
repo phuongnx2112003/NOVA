@@ -83,6 +83,20 @@ class ProviderUsageTests(unittest.TestCase):
         self.assertIn("plan",claude)
 
     @patch("nova.core.shutil.which",return_value="fake-cli")
+    def test_claude_prompt_precedes_variadic_tools_for_all_roles(self,_):
+        for role,mode,tools in (
+            ("planner","plan","Read,Glob,Grep"),
+            ("reviewer","plan","Read,Glob,Grep"),
+            ("builder","acceptEdits","Read,Glob,Grep,Edit,Write"),
+        ):
+            with self.subTest(role=role):
+                argv=command("claude",role,"task from stdin","out")
+                self.assertEqual(argv,[
+                    "fake-cli","-p","Follow the full task instructions supplied on stdin.",
+                    "--output-format","json","--permission-mode",mode,"--tools",tools])
+                self.assertNotIn("task from stdin",argv)
+
+    @patch("nova.core.shutil.which",return_value="fake-cli")
     @patch("nova.core.run")
     def test_claude_invoke_preserves_reviewer_text(self,run,_):
         review='{"status":"PASS"}'
@@ -91,6 +105,8 @@ class ProviderUsageTests(unittest.TestCase):
         self.assertEqual(json.loads(result),{"status":"PASS"})
         self.assertEqual(result.usage["total_tokens"],100)
         self.assertEqual(run.call_count,1)
+        self.assertEqual(run.call_args.kwargs["input_text"],"x")
+        self.assertEqual(run.call_args.kwargs["env"]["NOVA_INTERNAL"],"1")
 
     @patch("nova.core.shutil.which",return_value="fake-cli")
     @patch("nova.core.run")

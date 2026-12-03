@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v2.0
+# NOVA Personal Harness — v2.0.1
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -289,3 +289,7 @@ See [governance guide](docs/governance.md). Optional `.nova/governance.json` pro
 ## v2.0 Governed modular evolution
 
 See [modular evolution guide](docs/modular-evolution.md). The closed registry composes built-in planning, implementation and context modules in actual runtime calls. `nova evolve propose` ranks hypotheses from historical failures, `nova evolve registry` inspects options, and `nova evolve plan --modules` benchmarks alternative compositions. Opt-in `--objective tokens` requires complete recorded usage and preserves all quality gates. Promotion/rollback change only approved profile settings, never executable source or security rules. No arbitrary model-generated code or automatic skill rewriting; no OS sandbox or hidden holdout. Live effectiveness is not yet measured.
+
+## v2.0.1 — Claude CLI compatibility fix
+
+A WSL live smoke test with Claude Code 2.1.334 revealed that the positional prompt after the variadic `--tools` option was interpreted as another tool name. The prompt is now placed immediately after `-p`, before the options, while the full task remains on stdin. Existing role permissions, JSON decoding and verification gates are unchanged. Regression tests cover all three role argument lists and stdin forwarding. Re-run the opt-in live smoke test locally to confirm real CLI compatibility; a successful unit test alone does not verify authentication or model behavior.
