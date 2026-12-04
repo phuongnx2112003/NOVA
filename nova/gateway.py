@@ -41,7 +41,7 @@ class Gateway:
 
     def clean_profile(self, repository):
         self.scope(repository)
-        if git(self.root, "status", "--porcelain"):
+        if git(self.root, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all"):
             raise Blocked("commit or stash changes before preview or execution")
         p = target(self.root, ".nova/profile.json")
         if not p.is_file():

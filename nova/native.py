@@ -219,7 +219,7 @@ def submit(repo, path, preview=False, expected_route=None, expected_request=None
         sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode())
     clean = not bool(git(root, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all"))
     from .environment import permission_preflight
-    environment = permission_preflight(root, probe=probe_permissions)
+    environment = permission_preflight(root, probe=probe_permissions and clean)
     routing["blockers"].extend(environment["blockers"])
     if only:
         routing["reasons"].append("Explicit single-provider session: "+only+"; FAST is same-provider review.")
@@ -243,7 +243,7 @@ def submit(repo, path, preview=False, expected_route=None, expected_request=None
     if not clean:
         raise Blocked("working tree is dirty; no execution approval issued")
     if routing["blockers"] or routing["missing_agents"]:
-        raise Blocked("; ".join(routing["blockers"]+routing["missing_agents"]))
+        raise Blocked("no execution approval: " + "; ".join(routing["blockers"] + (["required CLI unavailable: " + ", ".join(routing["missing_agents"])] if routing["missing_agents"] else [])))
     if (d["primary"] == "auto" or d["mode"] == "auto") and not expected_route:
         raise Blocked("auto submission requires --expect-route from an approved preview")
     if expected_request != approval:

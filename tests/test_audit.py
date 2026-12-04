@@ -56,7 +56,8 @@ class AuditTests(unittest.TestCase):
         with self.assertRaises(Blocked):
             submit(self.repo,path,expected_request=preview["approval_request"])
 
-    def test_request_approval_positive(self):
+    @patch("nova.routing.available_agents",return_value={"claude":True,"codex":True})
+    def test_request_approval_positive(self,_):
         path = self.root/"request.json"
         path.write_text(json.dumps({"requirement":"Adjust behavior","criteria":["Works"],
                        "checks":[[sys.executable,"-V"]],"primary":"claude","mode":"standard"}))

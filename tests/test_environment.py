@@ -1,5 +1,7 @@
+import io
 import json
 import os
+from contextlib import redirect_stdout
 import tempfile
 import unittest
 from pathlib import Path
@@ -134,7 +136,8 @@ class EnvironmentTests(unittest.TestCase):
              patch("nova.environment.shutil.which",return_value="/fake/codex"), \
              patch("nova.environment.importlib.util.find_spec",return_value=True), \
              patch("nova.environment.subprocess.call",return_value=0) as launch:
-            self.assertEqual(open_client(self.repo,"codex",True,"codex",preview=True),0)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(open_client(self.repo,"codex",True,"codex",preview=True),0)
             self.assertFalse((self.home/".nova/runs").exists())
             launch.assert_not_called()
             self.assertEqual(open_client(self.repo,"codex",True,"codex"),0)
@@ -159,3 +162,38 @@ class EnvironmentTests(unittest.TestCase):
             self.assertEqual(d.call_args.args[-1],"a"*64)
             with self.assertRaises(Blocked):
                 gateway.execute_delivery(path,p["preview_id"],p["approval_delivery"])
+
+
+    def test_gateway_host_execution_and_delivery_without_live_model(self):
+        from nova.core import execute
+        calls=[]
+        def agent(name,role,prompt,cwd,timeout):
+            calls.append((name,role))
+            if role=="planner":
+                return "Add answer.txt"
+            if role=="builder":
+                (Path(cwd)/"answer.txt").write_text("new",encoding="utf-8")
+                return "Done"
+            return json.dumps({"status":"PASS","criteria":[{"id":1,"status":"PASS",
+                               "evidence":"answer.txt"}],"findings":[]})
+        with patch("nova.environment.Path.home",return_value=self.home), \
+             patch.dict(os.environ,{"NOVA_ONLY_PROVIDER":"codex"}), \
+             patch("nova.native.execute",side_effect=lambda folder:execute(folder,agent)):
+            # real task/approval/worktree/evidence/delivery, only model adapter mocked.
+            gateway=Gateway(self.repo,True,"codex")
+            path=str(self.repo.resolve())
+            p=gateway.preview(path,"Add answer file",["Works"])
+            self.assertTrue(p["approval_request"])
+            self.assertFalse((self.repo/"answer.txt").exists())
+            result=gateway.execute(path,p["preview_id"],p["approval_request"])
+            self.assertEqual(result["phase"],"verified")
+            self.assertEqual(calls,[("codex","planner"),("codex","builder"),("codex","reviewer")])
+            self.assertFalse((self.repo/"answer.txt").exists())
+            self.assertEqual(git(self.repo,"status","--porcelain"),"")
+            delivery=gateway.preview_delivery(path,result["id"])
+            self.assertFalse(delivery["staged"])
+            done=gateway.execute_delivery(path,delivery["preview_id"],delivery["approval_delivery"])
+            self.assertTrue(done["staged"])
+            self.assertEqual((self.repo/"answer.txt").read_text(),"new")
+            self.assertEqual(git(self.repo,"rev-parse","HEAD"),p["base"])
+            self.assertTrue(Path(result["task_folder"]).is_dir())

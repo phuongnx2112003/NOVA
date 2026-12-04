@@ -87,6 +87,17 @@ class DeliveryTests(unittest.TestCase):
         with self.assertRaises(Blocked):
             self.preview()
 
+    def test_preview_preserves_indexes_without_run_lock(self):
+        cwd=self.folder/"workspace"
+        target_index=self.repo/git(self.repo,"rev-parse","--git-path","index")
+        candidate_index=cwd/git(cwd,"rev-parse","--git-path","index")
+        before=(target_index.read_bytes(),candidate_index.read_bytes())
+        with patch("nova.delivery.os.open",side_effect=PermissionError("run storage read-only")):
+            p=self.preview()
+        self.assertFalse(p["staged"])
+        self.assertFalse((self.folder/"run.lock").exists())
+        self.assertEqual((target_index.read_bytes(),candidate_index.read_bytes()),before)
+
     def test_index_only_tamper_preserved(self):
         cwd = self.folder/"workspace"
         path = cwd/"answer.txt"

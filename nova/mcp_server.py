@@ -91,6 +91,8 @@ def main():
     parser.add_argument("--only", choices=("claude","codex"), help="Explicit single-provider session")
     args = parser.parse_args()
     if args.only:
+        if os.environ.get("NOVA_ONLY_PROVIDER") not in (None,args.only):
+            raise SystemExit("cannot change inherited single-provider constraint")
         os.environ["NOVA_ONLY_PROVIDER"] = args.only
     try:
         server = create_server(args.repo, args.enable_execution, args.preferred)
