@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 from . import __version__, governance as gov, modules as harness
-from .core import Blocked, git
+from .core import Blocked, git, assert_verified_candidate
 from .learning import read_json, safe_id
 from .native import root_for
 from .verification import policy
@@ -56,10 +56,7 @@ def inspect(root, folder, task_id):
             git(workspace, "symbolic-ref", "--short", "HEAD") != state["branch"] or
             git(workspace, "rev-parse", "HEAD") != base):
         raise Blocked("candidate branch or HEAD changed")
-    if (git(workspace, "diff", "--no-ext-diff", "--no-textconv", "--name-only", "--") or
-            git(workspace, "ls-files", "--others", "--exclude-standard", "-z") or
-            git(workspace, "write-tree") != tree):
-        raise Blocked("candidate differs from verified staged tree")
+    assert_verified_candidate(state)
     if (git(root, "status", "--porcelain", "--untracked-files=all") or
             git(root, "rev-parse", "HEAD") != base or
             git(root, "write-tree") != git(root, "rev-parse", base + "^{tree}")):

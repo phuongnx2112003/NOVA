@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v2.0.3
+# NOVA Personal Harness — v2.0.4
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -301,3 +301,7 @@ See [native experience](docs/native-experience.md) for ordinary prompt activatio
 ## v2.0.3 — Native reliability
 
 Dirty native previews report a blocker and issue no approval hash. Task/submit/report return observed usage coverage, verification linkage and review kind. `nova task --verification PATH` accepts an explicit reviewed mapping. `nova deliver TASK_ID` previews a separately approved exact verified tree transfer to the clean unchanged source checkout; `--approve` stages only (no commit/merge/push). FAST remains same-provider review, never an automatic quota fallback. See [delivery and native reliability](docs/delivery.md).
+
+## v2.0.4 — Audit hardening
+
+Verified resume and delivery now compare the existing index, unstaged changes and untracked files without restaging the candidate. MCP stdio read-only smoke is independently opt-in (`NOVA_TEST_MCP=1`); the invalid-approval execution-tool exposure test additionally requires `NOVA_TEST_MCP_EXECUTION=1`. Both have finite protocol deadlines. No provider calls in either test. See [audit follow-up](docs/audit-followup.md).

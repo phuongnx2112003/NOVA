@@ -220,6 +220,31 @@ def snapshot(state):
     return git(cwd, "write-tree")
 
 
+def assert_verified_candidate(state):
+    """Validate a finished candidate without staging, refreshing or writing its index."""
+    cwd = state["workspace"]
+    if git(cwd, "rev-parse", "HEAD") != state["base"]:
+        raise Blocked("candidate HEAD changed")
+    # --no-optional-locks prevents Git's optional index refresh writes.
+    # Compare the existing index to the approved tree, then the worktree
+    # to that index. Unlike snapshot(), this never calls git add/write-tree.
+    args = ("--no-ext-diff", "--no-textconv", "--no-renames",
+            "--ignore-submodules=none", "--name-only", "-z")
+    if git(cwd, "--no-optional-locks", "diff", "--cached",
+           "--ita-visible-in-index", *args, state["verified_tree"], "--"):
+        raise Blocked("candidate staged tree differs from verified tree")
+    # Hidden index entries would make a worktree comparison unreliable.
+    flags = git(cwd, "--no-optional-locks", "ls-files", "-v", "-z")
+    if any(row.startswith("S ") or (row and row[0].islower())
+           for row in flags.split("\0")):
+        raise Blocked("candidate has skip-worktree or assume-unchanged entries")
+    if git(cwd, "--no-optional-locks", "diff", *args, "--"):
+        raise Blocked("candidate contains unstaged changes")
+    if git(cwd, "--no-optional-locks", "ls-files", "--others",
+           "--exclude-standard", "-z"):
+        raise Blocked("candidate contains untracked files")
+
+
 def execute(folder, agent_call=invoke):
     folder = Path(folder).resolve()
     state_path = folder / "state.json"
@@ -376,8 +401,7 @@ def execute(folder, agent_call=invoke):
             try:
                 if "governance_sha256" in state:
                     gate("revalidate")
-                if snapshot(state) != state["verified_tree"]:
-                    raise Blocked("verified workspace changed; start a new task")
+                assert_verified_candidate(state)
                 if "evidence_hashes" in state or state.get("harness_version") == __version__:
                     for name in ("security", "evidence", "review", "verification"):
                         path = folder/(name + ".json")

@@ -110,6 +110,56 @@ class PipelineTests(unittest.TestCase):
         (Path(state["workspace"]) / "answer.txt").write_text("modified")
         self.assertEqual(execute(task, self.agent)["phase"], "blocked")
 
+    def test_verified_resume_preserves_index_and_worktree(self):
+        task = self.task()
+        state = execute(task, self.agent)
+        self.assertEqual(state["phase"], "verified")
+        cwd = Path(state["workspace"])
+        index = cwd / git(cwd, "rev-parse", "--git-path", "index")
+        original_index = index.read_bytes()
+        self.assertEqual(execute(task, self.agent)["phase"], "verified")
+        self.assertEqual(index.read_bytes(), original_index)
+        self.assertEqual(len(self.calls), 3)
+
+    def test_verified_resume_rejects_index_only_tamper_without_staging(self):
+        task = self.task()
+        state = execute(task, self.agent)
+        self.assertEqual(state["phase"], "verified")
+        cwd = Path(state["workspace"])
+        path = cwd / "answer.txt"
+        # Index contains a user change; worktree contains the verified bytes.
+        path.write_text("user staged change", encoding="utf-8")
+        git(cwd, "add", "answer.txt")
+        path.write_text("new", encoding="utf-8")
+        index = cwd / git(cwd, "rev-parse", "--git-path", "index")
+        before = index.read_bytes()
+        self.assertEqual(execute(task, self.agent)["phase"], "blocked")
+        self.assertEqual(index.read_bytes(), before)
+        self.assertEqual(git(cwd, "show", ":answer.txt"), "user staged change")
+        self.assertEqual(path.read_text(encoding="utf-8"), "new")
+        self.assertEqual(len(self.calls), 3)
+
+    def test_verified_resume_rejects_untracked_without_staging(self):
+        task = self.task()
+        state = execute(task, self.agent)
+        cwd = Path(state["workspace"])
+        (cwd / "user.txt").write_text("keep", encoding="utf-8")
+        index = cwd / git(cwd, "rev-parse", "--git-path", "index")
+        before = index.read_bytes()
+        self.assertEqual(execute(task, self.agent)["phase"], "blocked")
+        self.assertEqual(index.read_bytes(), before)
+        self.assertEqual((cwd/"user.txt").read_text(encoding="utf-8"), "keep")
+
+    def test_verified_resume_rejects_hidden_index_entries(self):
+        task = self.task()
+        state = execute(task, self.agent)
+        cwd = Path(state["workspace"])
+        git(cwd, "update-index", "--assume-unchanged", "answer.txt")
+        index = cwd / git(cwd, "rev-parse", "--git-path", "index")
+        before = index.read_bytes()
+        self.assertEqual(execute(task, self.agent)["phase"], "blocked")
+        self.assertEqual(index.read_bytes(), before)
+
     def test_interrupted_run_resumes_verification(self):
         task = self.task()
         def agent(name, role, prompt, cwd, timeout):

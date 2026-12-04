@@ -52,6 +52,7 @@ jobs:
 
   mcp-smoke:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,3 +64,4 @@ jobs:
       - run: python -m unittest discover -s tests -p test_mcp_gateway.py -v
         env:
           NOVA_TEST_MCP: '1'
+          NOVA_TEST_MCP_EXECUTION: '1'
