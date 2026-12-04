@@ -165,7 +165,19 @@ def report(repo, runs_dir, task_id):
                     "status": v.get("status") if v.get("status") in ("PASS","FAIL") else "UNKNOWN"}
         except (ValueError, OSError, KeyError, TypeError, AttributeError):
             pass
+    evaluation = {"required":False,"status":"NOT_REQUIRED"}
+    try:
+        state=read_json(folder/"state.json")
+        if state.get("evaluation_policy_sha256"):
+            evaluation={"required":True,"status":"PENDING_OR_INVALID"}
+            from .evaluation import evaluation_policy, receipt_status
+            p=evaluation_policy(root,state["base"])
+            if p is not None:
+                evaluation=receipt_status(root,folder,state,p)
+    except (Blocked,OSError,ValueError,KeyError,TypeError,AttributeError):
+        pass
     return {"task": row, "artifacts_present": evidence, "verification_summary": verification,
+            "external_evaluation":evaluation,
             "usage": observed["summary"], "complete_records": observed["complete_records"],
             "checks": observed["checks"], "review_kind": "same_provider" if row["mode"]=="fast" else "cross_provider",
             "note": "Historical state, not a fresh verification. Observed usage is not a bill; unknown costs are not zero. Review full evidence locally."}

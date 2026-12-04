@@ -37,6 +37,12 @@ class NativeTests(unittest.TestCase):
         self.assertIn("NOVA_INTERNAL=1", rules)
         self.assertIn("explicit user confirmation", rules)
         self.assertIn("no paid NOVA pipeline", rules)
+        self.assertIn("Plan only: use nova-plan, do not edit",rules)
+        self.assertIn("Review only: use nova-review, do not edit",rules)
+        self.assertIn("Questions, explanations and read-only inspection: answer directly",rules)
+        self.assertIn("Status/usage: use nova-status",rules)
+        self.assertIn("NOVA administration",rules)
+        self.assertFalse(any(line.rstrip()!=line for line in rules.splitlines()))
         self.assertEqual((self.repo / "CLAUDE.md").read_text(), "@AGENTS.md\n")
 
     def test_preserve_rules(self):

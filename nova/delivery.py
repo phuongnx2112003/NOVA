@@ -35,7 +35,7 @@ def binary_git(cwd, args, data=None):
     return result.stdout
 
 
-def inspect(root, folder, task_id):
+def inspect(root, folder, task_id, *, require_evaluation=True):
     if folder.is_symlink() or not folder.is_dir():
         raise Blocked("missing or unsafe task folder")
     state = read_json(folder / "state.json")
@@ -81,6 +81,11 @@ def inspect(root, folder, task_id):
     verification = read_json(folder/"verification.json")
     if verification.get("status") != "PASS" or verification.get("tree") != tree:
         raise Blocked("verification does not match candidate")
+    from .evaluation import evaluation_policy, receipt_status
+    evaluation = evaluation_policy(root,base)
+    if (gov.digest(evaluation) if evaluation else None)!=state.get("evaluation_policy_sha256"):
+        raise Blocked("evaluation policy was not pinned to this task; new task required")
+    evaluation_gate = receipt_status(root,folder,state,evaluation) if require_evaluation else {"required":bool(evaluation),"status":"NOT_CHECKED"}
     patch = binary_git(root, ["diff","--binary","--full-index","--no-ext-diff","--no-textconv",
                              "--no-renames","--no-color","--src-prefix=a/","--dst-prefix=b/",base,tree,"--"])
     if not patch or len(patch)>4_000_000:
@@ -90,7 +95,7 @@ def inspect(root, folder, task_id):
     fields = {"version":__version__, "repository":str(root), "target_branch":target_branch,
               "task_id":task_id, "base":base, "verified_tree":tree, "evidence_hashes":hashes,
               "contract_sha256":state["governance_contract_sha256"], "audit_head":audit[-1]["sha256"],
-              "patch_sha256":hashlib.sha256(patch).hexdigest()}
+              "patch_sha256":hashlib.sha256(patch).hexdigest(), "external_evaluation":evaluation_gate}
     approval = hashlib.sha256(json.dumps(fields,sort_keys=True,separators=(",",":")).encode()).hexdigest()
     return {**fields, "approval_delivery":approval,
             "changed_files":git(root,"diff","--no-ext-diff","--no-textconv","--no-renames",

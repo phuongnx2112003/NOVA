@@ -231,4 +231,6 @@ def task_digest(state):
     payload={**{k:state[k] for k in keys},"collaboration":state.get("collaboration")}
     if "modules" in state:
         payload.update(modules=state["modules"],module_registry_sha256=state["module_registry_sha256"])
+    if "evaluation_policy_sha256" in state:
+        payload["evaluation_policy_sha256"]=state["evaluation_policy_sha256"]
     return digest(payload)

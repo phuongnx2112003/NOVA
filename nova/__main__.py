@@ -17,6 +17,7 @@ from .readiness import readiness
 from .launcher import launchers
 from .dx import onboard, task, tasks, report, dashboard, PHASES, execution_summary
 from .delivery import deliver
+from .evaluation import evaluate
 from .environment import project_status, open_client
 from .collaboration import preview as collaboration_preview, collaborate
 from .telemetry import trace, project_usage, compare_traces, budget_check, export_html
@@ -90,6 +91,12 @@ def main():
     p.add_argument("--repo", type=Path, default=Path.cwd())
     p.add_argument("--runs-dir", type=Path, default=Path.home()/".nova"/"runs")
     p.add_argument("--approve", help="Exact delivery approval from a reviewed preview")
+    p = sub.add_parser("evaluate", help="Preview or run separately approved external holdout in local Docker")
+    p.add_argument("task_id")
+    p.add_argument("--repo",type=Path,default=Path.cwd())
+    p.add_argument("--runs-dir",type=Path,default=Path.home()/".nova"/"runs")
+    p.add_argument("--suite",type=Path,required=True)
+    p.add_argument("--approve",help="Exact evaluation approval from preview")
     for name in ("tasks", "report", "dashboard"):
         p = sub.add_parser(name, help={"tasks": "List local project tasks",
              "report": "Read historical task metadata by ID",
@@ -190,7 +197,7 @@ def main():
     try:
         if os.environ.get("NOVA_INTERNAL") == "1" and (
             args.action in ("run", "resume", "submit", "init", "sync", "package", "feedback",
-                            "onboard", "task", "launcher", "deliver", "open")
+                            "onboard", "task", "launcher", "deliver", "open", "evaluate")
             or (args.action == "evolve" and args.evolution_action in ("run", "promote", "rollback"))
             or (args.action == "collaborate" and args.collaboration_action == "run")
         ):
@@ -200,6 +207,10 @@ def main():
             return 0
         if args.action == "open":
             return open_client(args.repo,args.client,args.enable_execution,args.only,args.preview)
+        if args.action == "evaluate":
+            result=evaluate(args.repo,args.runs_dir,args.task_id,args.suite,args.approve)
+            print(json.dumps(result,indent=2,ensure_ascii=True))
+            return 0 if result["status"] in ("PREVIEW","PASS") else 1
         if args.action == "deliver":
             print(json.dumps(deliver(args.repo, args.runs_dir, args.task_id, args.approve), indent=2))
             return 0
