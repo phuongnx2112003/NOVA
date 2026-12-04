@@ -333,6 +333,11 @@ def evaluate(repo,runs_dir,task_id,suite,approve=None,*,backend_factory=DockerEv
                     script.chmod(0o444)
                     observed=backend.run_check(p["image"],candidate,script,p["timeout"])
                     result["checks"].append({**meta,**observed})
+                    # Windows maps chmod(0444) to the read-only attribute and
+                    # refuses unlink until it is cleared. The evaluator has
+                    # exited and its container has been removed at this point.
+                    if os.name == "nt":
+                        script.chmod(stat.S_IREAD | stat.S_IWRITE)
                     script.unlink()
                 # Revalidate frozen tree/evidence after evaluation, never expose holdout output to agents.
                 after,_=inspect(root,folder,task_id,require_evaluation=False)

@@ -120,6 +120,19 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(git(self.repo,"write-tree"),self.state["verified_tree"])
         self.assertEqual(git(self.repo,"rev-parse","HEAD"),self.state["base"])
 
+    def test_multiple_readonly_scripts_are_cleaned_between_checks(self):
+        manifest=json.loads(self.suite.read_text())
+        manifest["checks"].append({**manifest["checks"][0],"id":"second"})
+        self.suite.write_text(json.dumps(manifest),encoding="utf-8")
+        self.policy["suite_sha256"]=sha(self.suite.read_bytes())
+        (self.repo/".nova/evaluation.json").write_text(json.dumps(self.policy),encoding="utf-8")
+        git(self.repo,"add",".")
+        git(self.repo,"commit","-m","pin two holdout checks")
+        self.candidate()
+        result=self.run_eval()
+        self.assertEqual(result["status"],"PASS",result)
+        self.assertEqual([row["id"] for row in result["checks"]],["answer","second"])
+
     def test_failed_and_unavailable_evaluator_block_delivery(self):
         task=self.candidate()
         r=self.run_eval(FailingBackend)
