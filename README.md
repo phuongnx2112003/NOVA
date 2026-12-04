@@ -1,4 +1,4 @@
-# NOVA Personal Harness — v2.0.4
+# NOVA Personal Harness — v2.0.5
 
 Local-first pipeline for Claude Code and Codex. Python 3.10+, Git, and signed-in official CLI binaries. No runtime dependencies, database or API key storage. Recommended on Windows: WSL2 with both CLIs installed inside WSL; native Windows is not yet validated.
 
@@ -305,3 +305,7 @@ Dirty native previews report a blocker and issue no approval hash. Task/submit/r
 ## v2.0.4 — Audit hardening
 
 Verified resume and delivery now compare the existing index, unstaged changes and untracked files without restaging the candidate. MCP stdio read-only smoke is independently opt-in (`NOVA_TEST_MCP=1`); the invalid-approval execution-tool exposure test additionally requires `NOVA_TEST_MCP_EXECUTION=1`. Both have finite protocol deadlines. No provider calls in either test. See [audit follow-up](docs/audit-followup.md).
+
+## v2.0.5 — Native workflow intelligence
+
+`nova inspect` diagnoses project configuration and candidate baselines; `nova sync --preview` is a maintenance preview, not a coding task. Native task previews check storage and Git write permissions before approval. `nova open --client codex --enable-execution` starts a project-bound MCP session with per-call confirmation requested and no permanent client configuration changes; optionally use `--only codex` for an explicit single-provider FAST session. Read-only is the default. See [native bootstrap](docs/native-bootstrap.md). Host execution is trusted local orchestration, not OS isolation or independent human authentication.

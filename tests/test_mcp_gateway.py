@@ -36,6 +36,9 @@ class MCPGatewaySmoke(unittest.TestCase):
                         self.assertIn("nova_route", tools)
                         self.assertEqual("nova_preview_task" in tools, bound)
                         self.assertEqual("nova_execute_task" in tools, enabled)
+                        self.assertEqual("nova_project_status" in tools, bound)
+                        self.assertEqual("nova_preview_delivery" in tools, bound)
+                        self.assertEqual("nova_execute_delivery" in tools, enabled)
 
                         async def call(name, arguments, error=False):
                             with anyio.fail_after(15):
@@ -50,6 +53,7 @@ class MCPGatewaySmoke(unittest.TestCase):
                                 "repository":str(repo.resolve()), "requirement":"Add function",
                                 "criteria":["Works"]})
                             await call("nova_task_history", {"repository":str(repo.resolve())})
+                            await call("nova_project_status", {"repository":str(repo.resolve())})
                             await call("nova_preview_task", {
                                 "repository":str(repo.parent.resolve()), "requirement":"Add function",
                                 "criteria":["Works"]}, error=True)
@@ -57,6 +61,8 @@ class MCPGatewaySmoke(unittest.TestCase):
                             # Invalid approval only; never execute a real task or agent.
                             await call("nova_execute_task", {"repository":str(repo.resolve()),
                                 "preview_id":"bad", "approval_request":"bad"}, error=True)
+                            await call("nova_execute_delivery", {"repository":str(repo.resolve()),
+                                "preview_id":"bad","approval_delivery":"bad"}, error=True)
 
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)/"repo"

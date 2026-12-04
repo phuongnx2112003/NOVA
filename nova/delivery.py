@@ -57,9 +57,10 @@ def inspect(root, folder, task_id):
             git(workspace, "rev-parse", "HEAD") != base):
         raise Blocked("candidate branch or HEAD changed")
     assert_verified_candidate(state)
-    if (git(root, "status", "--porcelain", "--untracked-files=all") or
+    if (git(root, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all") or
             git(root, "rev-parse", "HEAD") != base or
-            git(root, "write-tree") != git(root, "rev-parse", base + "^{tree}")):
+            git(root, "--no-optional-locks", "diff", "--cached", "--no-ext-diff",
+                "--no-textconv", "--name-only", "-z", base, "--")):
         raise Blocked("target checkout dirty or baseline changed; new task required")
     target_branch = git(root, "symbolic-ref", "--short", "HEAD")
     if target_branch == state["branch"]:
@@ -84,8 +85,8 @@ def inspect(root, folder, task_id):
                              "--no-renames","--no-color","--src-prefix=a/","--dst-prefix=b/",base,tree,"--"])
     if not patch or len(patch)>4_000_000:
         raise Blocked("empty or oversized candidate patch")
-    # Check before showing an approval and again before applying.
-    binary_git(root, ["apply","--check","--index","--binary","--whitespace=nowarn","-"],patch)
+    # Preflight on approved application only: git apply --check --index can
+    # acquire an index lock. Read-only preview does not touch either index.
     fields = {"version":__version__, "repository":str(root), "target_branch":target_branch,
               "task_id":task_id, "base":base, "verified_tree":tree, "evidence_hashes":hashes,
               "contract_sha256":state["governance_contract_sha256"], "audit_head":audit[-1]["sha256"],
@@ -108,6 +109,14 @@ def deliver(repo, runs_dir, task_id, approve=None):
     if folder.is_relative_to(root):
         raise Blocked("run storage must be outside source repository")
     lock = folder/"run.lock"
+    if approve is None:
+        if lock.exists() or lock.is_symlink():
+            raise Blocked("run is locked")
+        # Optimistic read-only preview; approval re-inspects under the lock.
+        preview, _ = inspect(root,folder,task_id)
+        if lock.exists() or lock.is_symlink():
+            raise Blocked("run changed during preview")
+        return preview
     try:
         fd = os.open(lock,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     except FileExistsError:
@@ -115,8 +124,6 @@ def deliver(repo, runs_dir, task_id, approve=None):
     os.close(fd)
     try:
         preview, patch = inspect(root,folder,task_id)
-        if approve is None:
-            return preview
         if approve != preview["approval_delivery"]:
             raise Blocked("delivery approval missing or changed; preview again")
         # Revalidate target immediately before mutation. Git apply --index also
@@ -125,6 +132,7 @@ def deliver(repo, runs_dir, task_id, approve=None):
                 git(root,"rev-parse","HEAD") != preview["base"] or
                 git(root,"symbolic-ref","--short","HEAD") != preview["target_branch"]):
             raise Blocked("target changed since approval")
+        binary_git(root,["apply","--check","--index","--binary","--whitespace=nowarn","-"],patch)
         binary_git(root,["apply","--index","--binary","--whitespace=nowarn","-"],patch)
         if (git(root,"write-tree") != preview["verified_tree"] or
                 git(root,"rev-parse","HEAD") != preview["base"]):

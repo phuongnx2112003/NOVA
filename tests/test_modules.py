@@ -1,3 +1,4 @@
+from unittest.mock import patch
 import json
 import tempfile
 import unittest
@@ -143,7 +144,8 @@ class ModuleRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(Blocked,"module registry changed"):
             execute(folder,self.agent)
 
-    def test_profile_modules_in_native_approval(self):
+    @patch("nova.routing.available_agents",return_value={"claude":True,"codex":True})
+    def test_profile_modules_in_native_approval(self,_):
         path=self.repo/".nova/profile.json"
         path.parent.mkdir()
         path.write_text(json.dumps({"modules":ALT}))

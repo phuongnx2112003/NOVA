@@ -41,12 +41,14 @@ class AuditTests(unittest.TestCase):
         with self.assertRaises(Blocked):
             review_result('{"status":"PASS","criteria":[{"id":true,"status":"PASS","evidence":"x"}],"findings":[]}',1)
 
-    def test_request_digest_binds_checks_and_head(self):
+    @patch("nova.routing.available_agents",return_value={"claude":True,"codex":True})
+    def test_request_digest_binds_checks_and_head(self,_):
         path = self.root/"request.json"
         data = {"requirement":"Adjust behavior","criteria":["Works"],"checks":[[sys.executable,"-V"]],
                 "primary":"claude","mode":"standard"}
         path.write_text(json.dumps(data))
         preview = submit(self.repo,path,True)
+        self.assertIsNotNone(preview["approval_request"])
         data["checks"] = [[sys.executable,"-c","pass"]]
         path.write_text(json.dumps(data))
         with self.assertRaises(Blocked):
@@ -56,7 +58,8 @@ class AuditTests(unittest.TestCase):
         with self.assertRaises(Blocked):
             submit(self.repo,path,expected_request=preview["approval_request"])
 
-    def test_request_approval_positive(self):
+    @patch("nova.routing.available_agents",return_value={"claude":True,"codex":True})
+    def test_request_approval_positive(self,_):
         path = self.root/"request.json"
         path.write_text(json.dumps({"requirement":"Adjust behavior","criteria":["Works"],
                        "checks":[[sys.executable,"-V"]],"primary":"claude","mode":"standard"}))
