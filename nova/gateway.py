@@ -11,6 +11,8 @@ from .core import Blocked, git
 from .native import root_for, target, profile, pretty, submit
 from .dx import report, tasks
 from .learning import safe_id
+from .environment import project_status
+from .delivery import deliver
 
 PREVIEW_TTL = 900
 
@@ -23,6 +25,7 @@ class Gateway:
         self.runs = Path.home() / ".nova" / "runs"
         self.lock = threading.Lock()
         self.pending = None
+        self.pending_delivery = None
         self.guard()
 
     def guard(self):
@@ -57,7 +60,8 @@ class Gateway:
                 raise Blocked("temporary request must be outside the repository")
             path.write_bytes(pretty(data))
             return submit(self.root, path, preview=preview,
-                          expected_route=route, expected_request=approval, announce=False)
+                          expected_route=route, expected_request=approval, announce=False,
+                          probe_permissions=self.enabled)
 
     def preview(self, repository, requirement, criteria, primary=None, mode=None):
         with self.lock:
@@ -75,7 +79,7 @@ class Gateway:
             result = self.request(data)
             ticket = secrets.token_hex(16)
             routing = result["routing"]
-            if self.enabled and not routing["blockers"] and not routing["missing_agents"]:
+            if self.enabled and result["approval_request"] and not routing["blockers"] and not routing["missing_agents"]:
                 self.pending = (ticket, time.monotonic()+PREVIEW_TTL, data,
                                 result["approval_request"], result["approval_route"])
             return {**result, "preview_id": ticket, "expires_in_seconds": PREVIEW_TTL,
@@ -111,6 +115,36 @@ class Gateway:
                     "task_folder": str(self.runs / task_id),
                     "report": metadata,
                     "note": "Candidate only. No commit or merge. Review before delivery."}
+
+    def status(self, repository):
+        self.scope(repository)
+        return project_status(self.root,self.runs)
+
+    def preview_delivery(self, repository, task_id):
+        self.scope(repository)
+        with self.lock:
+            self.pending_delivery = None
+            result = deliver(self.root,self.runs,task_id)
+            ticket = secrets.token_hex(16)
+            if self.enabled:
+                self.pending_delivery = (ticket,time.monotonic()+PREVIEW_TTL,
+                                         task_id,result["approval_delivery"])
+            return {**result,"preview_id":ticket,"execution_enabled":self.enabled,
+                    "expires_in_seconds":PREVIEW_TTL}
+
+    def execute_delivery(self, repository, preview_id, approval_delivery):
+        self.scope(repository)
+        if not self.enabled:
+            raise Blocked("MCP execution is disabled")
+        with self.lock:
+            pending = self.pending_delivery
+            self.pending_delivery = None
+            if pending is None:
+                raise Blocked("no pending delivery preview")
+            ticket,expires,task_id,approval = pending
+            if time.monotonic()>expires or preview_id!=ticket or approval_delivery!=approval:
+                raise Blocked("delivery preview expired or approval mismatch")
+            return deliver(self.root,self.runs,task_id,approval)
 
     def task_report(self, repository, task_id):
         self.scope(repository)

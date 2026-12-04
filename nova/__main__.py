@@ -17,6 +17,7 @@ from .readiness import readiness
 from .launcher import launchers
 from .dx import onboard, task, tasks, report, dashboard, PHASES, execution_summary
 from .delivery import deliver
+from .environment import project_status, open_client
 from .collaboration import preview as collaboration_preview, collaborate
 from .telemetry import trace, project_usage, compare_traces, budget_check, export_html
 from . import governance as gov
@@ -163,6 +164,15 @@ def main():
         p = sub.add_parser(name)
         p.add_argument("--repo", type=Path, default=Path.cwd())
         p.add_argument("--hooks", action="store_true")
+        p.add_argument("--preview", action="store_true")
+    p = sub.add_parser("inspect", help="Read project configuration, blockers and candidate history")
+    p.add_argument("--repo", type=Path, default=Path.cwd())
+    p = sub.add_parser("open", help="Open a native client with session-scoped NOVA MCP configuration")
+    p.add_argument("--repo", type=Path, default=Path.cwd())
+    p.add_argument("--client", choices=("codex","claude"), default="codex")
+    p.add_argument("--enable-execution", action="store_true", help="Opt in to scoped host execution; require per-call user confirmation")
+    p.add_argument("--only", choices=("codex","claude"), help="Explicit single-provider session; FAST only if policy permits")
+    p.add_argument("--preview", action="store_true", help="Show launch plan; do not start client or create storage")
     p = sub.add_parser("submit")
     p.add_argument("--repo", type=Path, default=Path.cwd())
     p.add_argument("--request", type=Path, required=True)
@@ -180,11 +190,16 @@ def main():
     try:
         if os.environ.get("NOVA_INTERNAL") == "1" and (
             args.action in ("run", "resume", "submit", "init", "sync", "package", "feedback",
-                            "onboard", "task", "launcher", "deliver")
+                            "onboard", "task", "launcher", "deliver", "open")
             or (args.action == "evolve" and args.evolution_action in ("run", "promote", "rollback"))
             or (args.action == "collaborate" and args.collaboration_action == "run")
         ):
             raise Blocked("nested NOVA operation from a worker is prohibited")
+        if args.action == "inspect":
+            print(json.dumps(project_status(root_for(args.repo)),ensure_ascii=False,indent=2))
+            return 0
+        if args.action == "open":
+            return open_client(args.repo,args.client,args.enable_execution,args.only,args.preview)
         if args.action == "deliver":
             print(json.dumps(deliver(args.repo, args.runs_dir, args.task_id, args.approve), indent=2))
             return 0
@@ -236,7 +251,7 @@ def main():
             else:
                 result = dashboard(args.repo, args.runs_dir, args.output, args.limit)
             print(json.dumps(result, ensure_ascii=True, indent=2))
-            return 1 if args.action == "task" and ((args.approve is not None and result["phase"] != "verified") or (args.approve is None and not result["working_tree_clean"])) else 0
+            return 1 if args.action == "task" and ((args.approve is not None and result["phase"] != "verified") or (args.approve is None and not result["approval_request"])) else 0
         if args.action == "evolve":
             if args.evolution_action == "plan":
                 result = plan(args.repo, args.suite, args.algorithm, args.trials, args.repetitions, args.runs_dir,args.modules,args.objective)
@@ -263,7 +278,7 @@ def main():
             print(json.dumps(hook_config(args.agent), indent=2))
             return 0
         if args.action in ("init", "sync"):
-            print(json.dumps(install(args.repo, args.hooks), indent=2))
+            print(json.dumps(install(args.repo, args.hooks, preview=args.preview), indent=2))
             return 0
         if args.action == "package":
             print(json.dumps(package(args.output, args.agent), indent=2))
@@ -312,7 +327,7 @@ def main():
         if args.action == "submit":
             state = submit(args.repo, args.request, args.preview, args.expect_route, args.expect_request)
             print(json.dumps(state if args.preview else execution_summary(state), indent=2, ensure_ascii=False))
-            return 0 if (args.preview and state["working_tree_clean"]) or (not args.preview and state["phase"] == "verified") else 1
+            return 0 if (args.preview and state["approval_request"]) or (not args.preview and state["phase"] == "verified") else 1
         if args.action == "readiness":
             result = readiness(Path.cwd())
             print(json.dumps(result, indent=2))

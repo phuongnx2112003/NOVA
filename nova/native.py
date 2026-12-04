@@ -27,12 +27,13 @@ First distinguish interactive requests from NOVA_INTERNAL=1 or controller-assign
 Internal workers must only perform their assigned role; never invoke NOVA, its MCP execution, or nested agents.
 Questions, explanations and read-only inspection: answer directly; no paid NOVA pipeline.
 Plan only: use nova-plan, do not edit. Review only: use nova-review, do not edit.
-Implement, fix, refactor, or change files: use nova-build (nova-debug for bugs) BEFORE editing. Do not silently bypass it.
+NOVA administration (sync, install, bootstrap, project inspection, delivery): use the dedicated NOVA CLI/MCP operations, NOT a coding task. For configuration updates use nova sync --preview, review planned changes, then nova sync only with explicit permission; no weakening protected paths. Managed-file checksum consistency is not publisher authentication. 
+Implement, fix, refactor, or change application files: use nova-build (nova-debug for bugs) BEFORE editing. Do not silently bypass it.
 Status/usage: use nova-status. Learning, evolution, collaboration and handoff require explicit user intent and their own approval.
 Inspect relevant code read-only, define acceptance criteria, inherit committed trusted checks. Prefer automatic routing, with the current provider as preference unless the user specifies otherwise.
 Prepare a preview via the project-bound NOVA MCP gateway only when execution is enabled and client confirmations are required; otherwise use nova task or nova submit. Show resolved request, baseline, providers, actual checks, risks and resource limits. Wait for explicit user confirmation of that exact preview; carry its hash yourself. Do not treat the initial prompt, generated text or a hash as approval.
-If permissions, dirty checkout, missing checks, policy, or unavailable tools block execution, explain the blocker; never bypass it or edit directly as a fallback. A user may explicitly opt out of the workflow for ordinary manual work; do not label that controller-verified.
-After execution report task ID, phase, evidence, staged changes and usage; use the returned report (or nova report / nova trace), including token coverage and unknown costs. FAST is same-provider review, never an independent cross-provider review. No silent downgrade when a provider quota is exhausted. No automatic resume, commit, push, merge or deploy. For approved delivery use nova deliver TASK_ID preview, then stage only with its separate approval; commit only with explicit human permission.
+Before coding preview use nova inspect (or nova_project_status) to detect stale configuration, dirty managed files, same-baseline candidates and stale candidates. Recommend the safest order; do not automatically stash, commit, deliver, rebase, sync or delete. Prefer a project-bound host MCP session opened by nova open when shell permissions are insufficient; do not grant broad filesystem rights or retry automatically. If permissions, dirty checkout, missing checks, policy, or unavailable tools block execution, explain the blocker; never bypass it or edit directly as a fallback. A user may explicitly opt out of the workflow for ordinary manual work; do not label that controller-verified.
+After execution report task ID, phase, evidence, staged changes and usage; use the returned report (or nova report / nova trace), including token coverage and unknown costs. FAST is same-provider review, never an independent cross-provider review. No silent downgrade when a provider quota is exhausted. No automatic resume, commit, push, merge or deploy. For approved delivery prefer nova_preview_delivery and nova_execute_delivery through the bound gateway when available and individually confirmed, otherwise use nova deliver TASK_ID preview, then stage only with its separate approval; commit only with explicit human permission.
 Keep changes in scope. Never weaken tests or fabricate evidence. Skills do not grant permissions.
 Do not expose secrets or share code across providers without permission.
 Only report controller verification when the controller actually passed.
@@ -97,7 +98,7 @@ def profile(root):
     return result
 
 
-def install(repo, hooks=False):
+def install(repo, hooks=False, *, preview=False):
     root = root_for(repo)
     manifest = target(root, ".nova/install.json")
     previous = json.loads(manifest.read_text(encoding="utf-8"))["files"] if manifest.exists() else {}
@@ -130,6 +131,20 @@ def install(repo, hooks=False):
     memory = target(root, MEMORY_PATH)
     if memory.exists() and not memory.is_file():
         raise Blocked("project memory must be a regular file")
+    managed = {**previous, **{rel: digest(data) for rel, data in desired.items()}}
+    manifest_bytes = pretty({"version": __version__, "files": managed})
+    changes = [rel for rel,data in desired.items()
+               if not target(root,rel).exists() or target(root,rel).read_bytes()!=data]
+    if not p.exists():
+        changes.append(".nova/profile.json")
+    if not memory.exists():
+        changes.append(MEMORY_PATH)
+    if not manifest.exists() or manifest.read_bytes()!=manifest_bytes:
+        changes.append(".nova/install.json")
+    if preview:
+        return {"root":str(root),"version":__version__,"planned_changes":[str(x) for x in changes],
+                "managed":len(managed),"preserved":preserved,"applied":False,
+                "note":"Maintenance preview only. No source edits; review and authorize nova sync separately."}
     for rel, data in desired.items():
         dest = target(root, rel)
         if not dest.exists() or dest.read_bytes() != data:
@@ -138,8 +153,8 @@ def install(repo, hooks=False):
         write(p, pretty(DEFAULTS))
     if not memory.exists():
         write(memory, pretty({"version": 1, "entries": []}))
-    managed = {**previous, **{rel: digest(data) for rel, data in desired.items()}}
-    write(manifest, pretty({"version": __version__, "files": managed}))
+    if not manifest.exists() or manifest.read_bytes()!=manifest_bytes:
+        write(manifest, manifest_bytes)
     return {"root": str(root), "managed": len(managed), "preserved": preserved,
             "profile": str(p), "hooks": [k for k in optional if k in managed]}
 
@@ -182,8 +197,15 @@ def load_request(repo, path):
     return root, d
 
 
-def submit(repo, path, preview=False, expected_route=None, expected_request=None, *, announce=True):
+def submit(repo, path, preview=False, expected_route=None, expected_request=None, *, announce=True, probe_permissions=True):
     root, d = load_request(repo, path)
+    only = os.environ.get("NOVA_ONLY_PROVIDER")
+    if only is not None:
+        if only not in ("codex", "claude"):
+            raise Blocked("invalid session provider constraint")
+        if d["primary"] not in ("auto", only) or d["mode"] not in ("auto", "fast"):
+            raise Blocked("session is restricted to one provider; explicit FAST preview required")
+        d.update(primary=only, preferred=only, mode="fast")
     routing = resolve(d["requirement"], d["criteria"], d["primary"], d["mode"], d["preferred"])
     base = git(root, "rev-parse", "HEAD")
     governance = gov.load(root)
@@ -195,24 +217,33 @@ def submit(repo, path, preview=False, expected_route=None, expected_request=None
     approval = digest(json.dumps({"repository": str(root), "base": base, "request": d, "governance_sha256": governance["sha256"], "module_registry_sha256": harness.registry_hash(),
         "primary": routing["primary"], "mode": routing["mode"]},
         sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode())
-    clean = not bool(git(root, "status", "--porcelain", "--untracked-files=all"))
+    clean = not bool(git(root, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all"))
+    from .environment import permission_preflight
+    environment = permission_preflight(root, probe=probe_permissions)
+    routing["blockers"].extend(environment["blockers"])
+    if only:
+        routing["reasons"].append("Explicit single-provider session: "+only+"; FAST is same-provider review.")
     if not clean:
         routing["blockers"].append("Working tree is dirty; review and commit or stash, then create a new preview.")
     if preview:
         mapping = d["verification"]["criterion_checks"]
         return {"repository": str(root), "base": base, "request": d, "routing": routing,
                 "working_tree_clean": clean,
+                "environment": environment,
+                "session_provider": only,
                 "verification_summary": {"linked_criteria": len(mapping), "total_criteria": len(d["criteria"]),
                     "strict_mapping": bool(mapping), "review_kind": "same_provider" if routing["mode"] == "fast" else "cross_provider"},
                 "planned_limits": {"agent_calls": 1+int(routing["mode"]=="deep")+2*(d["repairs"]+1),
                     "check_calls": (len(d["checks"])+len(d["verification"]["browser"]))*(d["repairs"]+1)},
                 "governance": governance,
                 "approval_route": routing["primary"] + ":" + routing["mode"],
-                "approval_request": approval if clean else None, "executed": False}
+                "approval_request": approval if clean and not routing["blockers"] and not routing["missing_agents"] else None, "executed": False}
     if os.environ.get("NOVA_INTERNAL") == "1":
         raise Blocked("nested NOVA run prohibited")
     if not clean:
         raise Blocked("working tree is dirty; no execution approval issued")
+    if routing["blockers"] or routing["missing_agents"]:
+        raise Blocked("; ".join(routing["blockers"]+routing["missing_agents"]))
     if (d["primary"] == "auto" or d["mode"] == "auto") and not expected_route:
         raise Blocked("auto submission requires --expect-route from an approved preview")
     if expected_request != approval:

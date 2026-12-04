@@ -72,8 +72,9 @@ class DeveloperExperienceTests(unittest.TestCase):
     def test_task_missing_reviewer_blocked(self,_):
         kwargs = {"checks":[["git","status"]],"primary":"claude","mode":"standard"}
         r = task(self.repo,"Adjust behavior",["Works"],**kwargs)
+        self.assertIsNone(r["approval_request"])
         with self.assertRaises(Blocked):
-            task(self.repo,"Adjust behavior",["Works"],approve=r["approval_request"],**kwargs)
+            task(self.repo,"Adjust behavior",["Works"],approve="0"*64,**kwargs)
 
     def test_tasks_scoped_and_filtered(self):
         self.fixture()

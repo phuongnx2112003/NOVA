@@ -93,6 +93,9 @@ def command(agent, role, prompt, output):
 
 
 def invoke(agent, role, prompt, cwd, timeout):
+    only = os.environ.get("NOVA_ONLY_PROVIDER")
+    if only and agent != only:
+        raise Blocked("provider violates explicit single-provider session")
     with tempfile.TemporaryDirectory(prefix="nova-agent-") as temp:
         output = Path(temp) / "answer.txt"
         p = run(command(agent, role, prompt, output), cwd, timeout, input_text=prompt,
@@ -168,6 +171,9 @@ def start(repo, requirement, criteria, checks, primary="claude", mode="standard"
     if (primary == "auto" or mode == "auto") and routing["missing_agents"]:
         raise Blocked("required CLI missing: " + ", ".join(routing["missing_agents"]))
     primary, mode = routing["primary"], routing["mode"]
+    only = os.environ.get("NOVA_ONLY_PROVIDER")
+    if only and (only not in ("claude","codex") or set(routing["required_agents"]) != {only}):
+        raise Blocked("route violates explicit single-provider session")
     if expected_route is not None and expected_route != f"{primary}:{mode}":
         raise Blocked("route changed since preview; preview and approve again")
     if type(repairs) is not int or type(timeout) is not int or not 0 <= repairs <= 5 or not 1 <= timeout <= 3600:
@@ -195,7 +201,13 @@ def start(repo, requirement, criteria, checks, primary="claude", mode="standard"
     folder.mkdir(parents=True, mode=0o700)
     workspace = folder / "workspace"
     branch = "nova/" + task_id
-    git(root, "worktree", "add", "-b", branch, str(workspace), base)
+    try:
+        git(root, "worktree", "add", "-b", branch, str(workspace), base)
+    except (Blocked, OSError, subprocess.TimeoutExpired) as exc:
+        # Preserve partial startup artifacts; never auto-delete a branch/worktree.
+        save(folder/"startup.json",{"id":task_id,"repository":str(root.resolve()),
+             "base":base,"branch":branch,"phase":"startup_failed"})
+        raise Blocked(f"task {task_id} failed before execution; inspect retained startup at {folder}: {exc}") from exc
     state = dict(id=task_id, repository=str(root), workspace=str(workspace), branch=branch,
                  base=base, requirement=requirement, criteria=criteria, checks=checks,
                  primary=primary, mode=mode, max_repairs=repairs, timeout=timeout,
