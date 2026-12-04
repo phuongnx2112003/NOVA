@@ -27,7 +27,7 @@ First distinguish interactive requests from NOVA_INTERNAL=1 or controller-assign
 Internal workers must only perform their assigned role; never invoke NOVA, its MCP execution, or nested agents.
 Questions, explanations and read-only inspection: answer directly; no paid NOVA pipeline.
 Plan only: use nova-plan, do not edit. Review only: use nova-review, do not edit.
-NOVA administration (sync, install, bootstrap, project inspection, delivery): use the dedicated NOVA CLI/MCP operations, NOT a coding task. For configuration updates use nova sync --preview, review planned changes, then nova sync only with explicit permission; no weakening protected paths. Managed-file checksum consistency is not publisher authentication. 
+NOVA administration (sync, install, bootstrap, project inspection, delivery): use the dedicated NOVA CLI/MCP operations, NOT a coding task. For configuration updates use nova sync --preview, review planned changes, then nova sync only with explicit permission; no weakening protected paths. Managed-file checksum consistency is not publisher authentication.
 Implement, fix, refactor, or change application files: use nova-build (nova-debug for bugs) BEFORE editing. Do not silently bypass it.
 Status/usage: use nova-status. Learning, evolution, collaboration and handoff require explicit user intent and their own approval.
 Inspect relevant code read-only, define acceptance criteria, inherit committed trusted checks. Prefer automatic routing, with the current provider as preference unless the user specifies otherwise.
@@ -214,7 +214,10 @@ def submit(repo, path, preview=False, expected_route=None, expected_request=None
             d["verification"],d["repairs"],d["timeout"],d["context_bytes"])
     except ValueError as exc:
         raise Blocked(str(exc)) from None
-    approval = digest(json.dumps({"repository": str(root), "base": base, "request": d, "governance_sha256": governance["sha256"], "module_registry_sha256": harness.registry_hash(),
+    from .evaluation import evaluation_policy
+    evaluation = evaluation_policy(root,base)
+    evaluation_hash = gov.digest(evaluation) if evaluation else None
+    approval = digest(json.dumps({"repository": str(root), "base": base, "request": d, "governance_sha256": governance["sha256"], "evaluation_policy_sha256":evaluation_hash, "module_registry_sha256": harness.registry_hash(),
         "primary": routing["primary"], "mode": routing["mode"]},
         sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode())
     clean = not bool(git(root, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all"))
@@ -230,6 +233,8 @@ def submit(repo, path, preview=False, expected_route=None, expected_request=None
         return {"repository": str(root), "base": base, "request": d, "routing": routing,
                 "working_tree_clean": clean,
                 "environment": environment,
+                "external_evaluation":{"required":bool(evaluation),"policy_sha256":evaluation_hash,
+                    "note":"Controller verification is not external holdout approval; required evaluation runs separately before delivery."},
                 "session_provider": only,
                 "verification_summary": {"linked_criteria": len(mapping), "total_criteria": len(d["criteria"]),
                     "strict_mapping": bool(mapping), "review_kind": "same_provider" if routing["mode"] == "fast" else "cross_provider"},
@@ -255,7 +260,8 @@ def submit(repo, path, preview=False, expected_route=None, expected_request=None
                    expected_governance=governance["sha256"], modules=d["modules"])
     if announce:
         print(f"Task folder: {folder}", flush=True)
-    if json.loads((folder / "state.json").read_text(encoding="utf-8"))["base"] != base:
+    created = json.loads((folder / "state.json").read_text(encoding="utf-8"))
+    if created["base"] != base or created.get("evaluation_policy_sha256") != evaluation_hash:
         raise Blocked("repository HEAD changed since preview; inspect retained run")
     return execute(folder)
 

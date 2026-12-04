@@ -194,6 +194,8 @@ def start(repo, requirement, criteria, checks, primary="claude", mode="standard"
                                          repairs, timeout, context_bytes)
     except ValueError as exc:
         raise Blocked(str(exc)) from None
+    from .evaluation import evaluation_policy
+    evaluation = evaluation_policy(root,base)
     task_id = uuid.uuid4().hex[:12]
     folder = Path(home or Path.home() / ".nova" / "runs").resolve() / task_id
     if folder.is_relative_to(root.resolve()):
@@ -216,6 +218,8 @@ def start(repo, requirement, criteria, checks, primary="claude", mode="standard"
                  learning_calls=[], learning_rounds=[], learning_checks=[], harness_version=__version__,
                  governance_sha256=governance["sha256"], modules=modules,
                  module_registry_sha256=harness.registry_hash())
+    if evaluation is not None:
+        state["evaluation_policy_sha256"] = gov.digest(evaluation)
     state["governance_contract_sha256"] = gov.task_digest(state)
     state["governance_audit_head"] = gov.audit(folder, governance["sha256"], "task_created", "allow")
     save(folder / "state.json", state)
@@ -311,6 +315,10 @@ def execute(folder, agent_call=invoke):
                     config,state["max_repairs"],state["timeout"],state["context_bytes"])
                 if gov.task_digest(state) != state["governance_contract_sha256"]:
                     raise gov.Denied("approved task contract changed")
+                from .evaluation import evaluation_policy
+                evaluation = evaluation_policy(state["repository"],state["base"])
+                if (gov.digest(evaluation) if evaluation else None)!=state.get("evaluation_policy_sha256"):
+                    raise gov.Denied("evaluation policy changed; new task required")
                 if agent is not None:
                     gov.allow_agent(p,agent,role)
                     if len(state.get("learning_calls",[])) >= p["max_agent_calls"] or (state.get("collaboration") and len(state.get("learning_calls",[]))>=1):
