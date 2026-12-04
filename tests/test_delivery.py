@@ -87,6 +87,20 @@ class DeliveryTests(unittest.TestCase):
         with self.assertRaises(Blocked):
             self.preview()
 
+    def test_index_only_tamper_preserved(self):
+        cwd = self.folder/"workspace"
+        path = cwd/"answer.txt"
+        path.write_text("staged user data", encoding="utf-8")
+        git(cwd,"add","answer.txt")
+        path.write_text("new", encoding="utf-8")
+        index = cwd / git(cwd,"rev-parse","--git-path","index")
+        before = index.read_bytes()
+        with self.assertRaises(Blocked):
+            self.preview()
+        self.assertEqual(index.read_bytes(),before)
+        self.assertEqual(git(cwd,"show",":answer.txt"),"staged user data")
+        self.assertEqual(path.read_text(encoding="utf-8"),"new")
+
     def test_evidence_tamper_denied(self):
         (self.folder/"review.json").write_text("{}")
         with self.assertRaises(Blocked):
