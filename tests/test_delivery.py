@@ -92,7 +92,12 @@ class DeliveryTests(unittest.TestCase):
         target_index=self.repo/git(self.repo,"rev-parse","--git-path","index")
         candidate_index=cwd/git(cwd,"rev-parse","--git-path","index")
         before=(target_index.read_bytes(),candidate_index.read_bytes())
-        with patch("nova.delivery.os.open",side_effect=PermissionError("run storage read-only")):
+        real_open=os.open
+        def no_lock(path,*args,**kwargs):
+            if isinstance(path,(str,bytes,os.PathLike)) and os.fsdecode(path).endswith("run.lock"):
+                raise PermissionError("run storage read-only")
+            return real_open(path,*args,**kwargs)
+        with patch("nova.delivery.os.open",side_effect=no_lock):
             p=self.preview()
         self.assertFalse(p["staged"])
         self.assertFalse((self.folder/"run.lock").exists())

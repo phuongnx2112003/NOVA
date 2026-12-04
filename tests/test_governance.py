@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from nova import governance as gov
 from nova.core import Blocked, git, start, execute
@@ -95,11 +96,13 @@ class GovernanceTests(unittest.TestCase):
         self.assertEqual(result["phase"],"blocked")
         self.assertIn("protected path",result["reason"])
 
-    def test_policy_change_invalidates_preview(self):
+    @patch("nova.routing.available_agents",return_value={"claude":True,"codex":True})
+    def test_policy_change_invalidates_preview(self,_):
         req=self.root/"request.json"
         req.write_text(json.dumps({"requirement":"Adjust behavior","criteria":["Works"],
             "checks":[["git","status"]],"primary":"claude","mode":"standard"}))
         doc=submit(self.repo,req,preview=True)
+        self.assertIsNotNone(doc["approval_request"])
         self.configure({"max_context_bytes":24000},commit=False)
         with self.assertRaises(Blocked):
             submit(self.repo,req,expected_request=doc["approval_request"])
